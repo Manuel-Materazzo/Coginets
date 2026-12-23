@@ -17,6 +17,9 @@ class ModelWrapper(ModelInferenceWrapper):
 
     # learning rate the library uses when the params set none, for the round cap
     _default_learning_rate: float = 0.1
+    # the library's name of the seed parameter, and other names it accepts for it
+    _seed_name: str = 'random_state'
+    _seed_aliases: tuple[str, ...] = ()
 
     def __init__(self, early_stopping_rounds: int = 100, max_rounds: int | None = None):
         """
@@ -48,6 +51,15 @@ class ModelWrapper(ModelInferenceWrapper):
         :return:
         """
         return {**(params or {}), 'learning_rate': learning_rate}
+
+    def with_seed(self, params: dict | None, seed: int) -> dict:
+        """
+        Returns a copy of the parameters with the given seed, under the library's name, replacing any seed already set
+        (under that name or an alias).
+        """
+        params = {key: value for key, value in (params or {}).items()
+                  if key != self._seed_name and key not in self._seed_aliases}
+        return {**params, self._seed_name: seed}
 
     def with_eval_metric(self, params: dict | None, metric: AccuracyMetric) -> dict:
         """

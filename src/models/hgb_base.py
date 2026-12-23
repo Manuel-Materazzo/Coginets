@@ -22,6 +22,8 @@ class HGBBaseWrapper(ModelWrapper):
     _loss_history: dict | None = None
 
     _default_learning_rate = 0.1
+    _seed_name = 'random_state'
+    _seed_aliases = ()
 
     def __init__(self, early_stopping_rounds: int = 100, permutation_importance_repeats=10,
                  max_rounds: int | None = None):

@@ -99,6 +99,9 @@ class TransformedTargetWrapper(ModelWrapper):
     def with_learning_rate(self, params: dict, learning_rate: float) -> dict:
         return self.inner.with_learning_rate(params, learning_rate)
 
+    def with_seed(self, params: dict | None, seed: int) -> dict:
+        return self.inner.with_seed(params, seed)
+
     def with_eval_metric(self, params: dict, metric: AccuracyMetric) -> dict:
         """
         Same as the inner wrapper's. The metric is then computed on the transformed scale.

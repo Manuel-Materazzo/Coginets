@@ -33,6 +33,8 @@ For time series without a suitable splitter, a helper cuts each series into cont
 
 The pipeline is fitted on the training rows of each fold only, and receives their target, so supervised encodings stay out of the validation rows. When training with early stopping or a fixed round count, the wrapper is first told the trainer's metric, so that it can watch it while stopping. Early stopping waits 100 rounds without improvement by default, and its round cap grows as the learning rate shrinks ([model wrappers](model-wrappers.md#contract)).
 
+**Seed averaging** (optional): given a list of model seeds, every fold trains one model per seed, under the library's seed parameter, and scores their average: probabilities are averaged before they become labels, and the fold's round count is the mean of the seeds'. Fold models and refits keep one model per seed. Tuning is several times slower with seeds, so tune with a single-seed trainer and average seeds for the final validation and model.
+
 Cross-validation returns the mean score, the mean best round count (rounded down) and, on request, the out-of-fold predictions, each with the number of the fold that predicted it. On request it also keeps a copy of every fold's fitted pipeline and model, as **fold models**.
 
 The trainer then builds the **final model**, in one of two ways:

@@ -22,7 +22,7 @@ from typing import Any
 
 from src.utils.data_utils import data_fingerprint
 from src.utils.logger import log
-from src.utils.metrics import Metric, metric_fits_objective, needs_probabilities, score
+from src.utils.metrics import Metric, metric_fits_objective, needs_probabilities, score, to_metric_output
 from src.utils.paths import get_target_dir
 
 
@@ -42,7 +42,8 @@ def load_model() -> ModelInferenceWrapper:
 class Trainer(ABC):
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: Metric | None = None,
-                 grouping_columns: list[str] | str | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0):
+                 grouping_columns: list[str] | str | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0,
+                 seeds: list[int] | None = None):
         """
         :param metric: defaults to MAE for regression and AUC for classification.
         :param grouping_columns: rows sharing the same values in these columns are never split between
@@ -52,6 +53,8 @@ class Trainer(ABC):
             an sklearn splitter. The groups are those of the grouping columns (None without them), and are only
             honored if the splitter honors them.
         :param seed: seed of the default shuffled splits. Ignored when cv is given.
+        :param seeds: model seeds: every fold (and a refit) trains one model per seed and averages them. None trains one
+            model with the parameters' own seed.
         """
         objective = model_wrapper.get_objective()
         if metric is None:
@@ -69,6 +72,11 @@ class Trainer(ABC):
             raise TypeError(f"cv must have a split(X, y, groups) method, got {type(cv).__name__}")
         self.cv = cv
         self.seed = seed
+        if seeds is not None and len(seeds) == 0:
+            raise ValueError("seeds must hold at least one seed, or be None")
+        self.seeds = list(seeds) if seeds is not None else None
+        # one fitted copy of the wrapper per seed, from the last _train_and_score with several seeds
+        self._seed_models: list[ModelWrapper] = []
         self.n_splits = n_splits if cv is None else self._count_folds(cv)
         self.evals: list = []
         # fold models of the last validation run with keep_models, and the (data, params) they were kept for
@@ -206,29 +214,59 @@ class Trainer(ABC):
                          output_prediction_comparison: bool = False) -> tuple[int, float, DataFrame | None]:
         """
         Trains on one train/validation split and scores it. Without iterations, early stopping is used.
+        With several seeds, one model is trained per seed: the fold is scored on their average (probabilities averaged
+        before becoming labels), and its round count is their mean.
         :return: Tuple of (rounds to train, accuracy, prediction comparison or None).
             For binary classification the comparison also has a 'probabilities' column (positive class),
             whatever the metric.
         """
-        if iterations is None:
-            _, processed_val_X = self.train_model(train_X, train_y, val_X, val_y, params=params)
+        is_classification = self.model_wrapper.get_objective() == Objective.CLASSIFICATION
+        if self.seeds is None:
+            processed_val_X = self._train_one(train_X, val_X, train_y, val_y, iterations, params)
+            predictions = self.get_predictions(processed_val_X)
+            probabilities = None
+            if output_prediction_comparison and is_classification:
+                probabilities = predictions if needs_probabilities(self.metric) \
+                    else self.model_wrapper.predict_proba(processed_val_X)
+            best_iteration = self.model_wrapper.get_best_iteration()
         else:
-            self.train_model(train_X, train_y, iterations=iterations, params=params)
-            processed_val_X = self.pipeline.transform(val_X)
+            outputs, rounds, models = [], [], []
+            for seed in self.seeds:
+                seeded = self.model_wrapper.with_seed(params, seed)
+                processed_val_X = self._train_one(train_X, val_X, train_y, val_y, iterations, seeded)
+                outputs.append(np.asarray(self.model_wrapper.predict_proba(processed_val_X)) if is_classification
+                               else np.asarray(self.model_wrapper.predict(processed_val_X)))
+                rounds.append(self.model_wrapper.get_best_iteration())
+                if len(self.seeds) > 1:
+                    models.append(copy.deepcopy(self.model_wrapper))
+            self._seed_models = models
+            mean = np.mean(outputs, axis=0)
+            probabilities = mean if is_classification else None
+            predictions = to_metric_output(mean, self.metric, self.model_wrapper.get_objective(),
+                                           np.unique(train_y) if is_classification else None)
+            best_iteration = int(np.mean(rounds))
 
-        predictions = self.get_predictions(processed_val_X)
         accuracy = self.calculate_accuracy(predictions, val_y)
 
         prediction_comparison = None
         if output_prediction_comparison:
             prediction_comparison = pd.DataFrame({'real_values': val_y, 'predictions': list(predictions)})
-            if self.model_wrapper.get_objective() == Objective.CLASSIFICATION:
-                probabilities = predictions if needs_probabilities(self.metric) \
-                    else self.model_wrapper.predict_proba(processed_val_X)
-                if np.ndim(probabilities) == 1:
-                    prediction_comparison['probabilities'] = probabilities
+            if probabilities is not None and np.ndim(probabilities) == 1:
+                prediction_comparison['probabilities'] = probabilities
 
-        return self.model_wrapper.get_best_iteration(), accuracy, prediction_comparison
+        return best_iteration, accuracy, prediction_comparison
+
+    def _train_one(self, train_X: DataFrame, val_X: DataFrame, train_y: Series, val_y: Series,
+                   iterations: int | None, params: dict | None) -> DataFrame:
+        """
+        Trains one model, with early stopping without iterations.
+        :return: the transformed validation rows.
+        """
+        if iterations is None:
+            _, processed_val_X = self.train_model(train_X, train_y, val_X, val_y, params=params)
+            return processed_val_X
+        self.train_model(train_X, train_y, iterations=iterations, params=params)
+        return self.pipeline.transform(val_X)
 
     @abstractmethod
     def validate_model(self, X: DataFrame, y: Series, log_level=1, iterations=None, params=None,
@@ -271,8 +309,12 @@ class Trainer(ABC):
             rounds = self._kept_rounds
             if scale_rounds:
                 rounds = math.ceil(rounds * self._refit_round_scale())
-            model, _ = self.train_model(X, y, iterations=max(1, rounds), params=params)
-            folds = [FoldModel(copy.deepcopy(self.pipeline), [copy.deepcopy(model)], list(X.columns),
+            models = []
+            for seed in self.seeds or [None]:
+                seeded = params if seed is None else self.model_wrapper.with_seed(params, seed)
+                model, _ = self.train_model(X, y, iterations=max(1, rounds), params=seeded)
+                models.append(copy.deepcopy(model))
+            folds = [FoldModel(copy.deepcopy(self.pipeline), models, list(X.columns),
                                self.model_wrapper.get_objective())]
         return FoldAveragedModel(folds, self.model_wrapper.get_objective(), self.metric, self._classes(y))
 
@@ -294,8 +336,9 @@ class Trainer(ABC):
         A copy of the fitted pipeline (the trainer's own unless given) and of the fitted model, as a fold model.
         """
         pipeline = fitted_pipeline if fitted_pipeline is not None else copy.deepcopy(self.pipeline)
-        return FoldModel(pipeline, [copy.deepcopy(self.model_wrapper)], list(columns),
-                         self.model_wrapper.get_objective())
+        # the per-seed copies belong to this fold only: the next fold replaces the list
+        models = list(self._seed_models) if self._seed_models else [copy.deepcopy(self.model_wrapper)]
+        return FoldModel(pipeline, models, list(columns), self.model_wrapper.get_objective())
 
     def _record_validation(self, X: DataFrame, y: Series, params: dict | None, rounds: int,
                            fold_models: list[FoldModel] | None) -> None:

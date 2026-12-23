@@ -13,6 +13,8 @@ from src.models.overrides.to_numpy import to_numpy
 
 
 class TabNetBaseWrapper(ModelWrapper):
+    _seed_name = 'seed'
+    _seed_aliases = ()
 
     def __init__(self, early_stopping_rounds: int = 20, max_rounds: int | None = None):
         super().__init__(early_stopping_rounds=early_stopping_rounds, max_rounds=max_rounds)

@@ -15,6 +15,8 @@ from src.utils.metrics import CustomMetric
 class CatBoostBaseWrapper(ModelWrapper):
 
     _default_learning_rate = 0.03
+    _seed_name = 'random_seed'
+    _seed_aliases = ('random_state',)
 
     def __init__(self, early_stopping_rounds: int = 100, max_rounds: int | None = None):
         super().__init__(early_stopping_rounds=early_stopping_rounds, max_rounds=max_rounds)

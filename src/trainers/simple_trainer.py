@@ -15,9 +15,10 @@ from src.utils.logger import log
 class SimpleTrainer(Trainer):
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
-                 grouping_columns: list[str] | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0):
+                 grouping_columns: list[str] | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0,
+                 seeds: list[int] | None = None):
         super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits,
-                         cv=cv, seed=seed)
+                         cv=cv, seed=seed, seeds=seeds)
 
     def _split(self, X: DataFrame, y: Series) -> tuple[DataFrame, DataFrame, Series, Series]:
         """

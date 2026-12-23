@@ -16,6 +16,8 @@ from src.utils.metrics import CustomMetric
 class LGBMBaseWrapper(ModelWrapper):
 
     _default_learning_rate = 0.1
+    _seed_name = 'random_state'
+    _seed_aliases = ('seed',)
 
     def __init__(self, early_stopping_rounds: int = 100, max_rounds: int | None = None):
         super().__init__(early_stopping_rounds=early_stopping_rounds, max_rounds=max_rounds)
