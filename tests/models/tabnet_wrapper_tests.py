@@ -1,6 +1,7 @@
 import numpy as np
 import torch
 from hyperopt.pyll import stochastic
+from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 
 
@@ -55,7 +56,24 @@ class TabNetWrapperTests:
 
         for data in ((train_X, val_X, train_y, val_y),
                      (train_X.to_numpy(), val_X.to_numpy(), train_y.to_numpy(), val_y.to_numpy())):
-            base_model = self.model.get_base_model(1, self.model.get_starter_params())
-            base_model.fit(data[0], data[2], eval_set=[(data[1], data[3])], max_epochs=1)
+            base_model = self.model.get_base_model(3, self.model.get_starter_params())
+            base_model.fit(data[0], data[2], eval_set=[(data[1], data[3])])
 
+            self._assert_trained(base_model, epochs=3)
             self.assertEqual(len(base_model.predict(data[1])), len(val_X))
+
+    def test_base_model_trains_the_given_iterations_like_in_a_grid_search(self):
+        # fewer rows than batch_size, and fit(X, y) only, as GridSearchCV does
+        X, y = self._synthetic_data()
+        base_model = clone(self.model.get_base_model(7, self.model.get_starter_params()))
+
+        self.assertEqual(base_model.get_params()['max_epochs'], 7)
+        self.assertFalse(base_model.get_params()['drop_last'])
+        base_model.fit(X, y)
+
+        self._assert_trained(base_model, epochs=7)
+
+    def _assert_trained(self, base_model, epochs):
+        losses = base_model.history.history['loss']
+        self.assertEqual(len(losses), epochs)
+        self.assertTrue(all(loss != 0 for loss in losses))

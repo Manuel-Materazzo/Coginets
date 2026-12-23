@@ -12,16 +12,20 @@ def _to_column(y: Any) -> np.ndarray:
 
 class TabNetRegressorOverride(TabNetRegressor):
 
-    def __init__(self, n_d_n_a=None, **kwargs):
+    def __init__(self, n_d_n_a=None, max_epochs=100, drop_last=False, **kwargs):
         if n_d_n_a is not None:
             kwargs['n_d'] = n_d_n_a
             kwargs['n_a'] = n_d_n_a
         self.n_d_n_a = n_d_n_a
         super().__init__(**kwargs)
+        # fit() arguments kept as estimator params: sklearn pipelines only call fit(X, y)
+        self.max_epochs = max_epochs
+        # pytorch-tabnet drops the last batch by default, which leaves nothing to train on below batch_size rows
+        self.drop_last = drop_last
 
     @classmethod
     def _get_param_names(cls):
-        return sorted(TabNetRegressor._get_param_names() + ['n_d_n_a'])
+        return sorted(TabNetRegressor._get_param_names() + ['n_d_n_a', 'max_epochs', 'drop_last'])
 
     def set_params(self, **params):
         if 'n_d_n_a' in params:
@@ -35,6 +39,8 @@ class TabNetRegressorOverride(TabNetRegressor):
         """
         Same as TabNetRegressor.fit, but also accepts pandas DataFrames/Series.
         """
+        kwargs.setdefault('max_epochs', self.max_epochs)
+        kwargs.setdefault('drop_last', self.drop_last)
         if eval_set is not None:
             eval_set = [(to_numpy(X), _to_column(y)) for X, y in eval_set]
 

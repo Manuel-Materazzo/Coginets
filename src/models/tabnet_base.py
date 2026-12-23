@@ -49,7 +49,7 @@ class TabNetBaseWrapper(ModelWrapper):
         return params
 
     def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
-        return self._get_override_class()(**self._model_params(params))
+        return self._get_override_class()(**{**self._model_params(params), 'max_epochs': iterations})
 
     def get_starter_params(self) -> dict:
         return {
