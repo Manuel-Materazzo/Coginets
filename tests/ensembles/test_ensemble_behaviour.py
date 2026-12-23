@@ -1,0 +1,233 @@
+import pickle
+import unittest
+from unittest import mock
+
+import matplotlib.pyplot as plt
+import numpy as np
+from pandas import DataFrame, Series
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+
+from src.ensembles.stacked_ensemble import StackedEnsemble
+from src.ensembles.weighted_ensemble import WeightedEnsemble
+from src.enums.accuracy_metric import AccuracyMetric
+from src.enums.optimization_direction import OptimizationDirection
+from src.models.xgb_classifier import XGBClassifierWrapper
+from src.models.xgb_regressor import XGBRegressorWrapper
+from src.pipelines.dt_pipeline import DTPipeline
+from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
+from src.trainers.simple_trainer import SimpleTrainer
+
+ENSEMBLES = [WeightedEnsemble, StackedEnsemble]
+
+
+class NumericPipeline(DTPipeline):
+
+    def build_pipeline(self) -> ColumnTransformer:
+        return ColumnTransformer([('num', SimpleImputer(), self.numerical_cols)])
+
+
+def make_data(rows: int = 120, classes: int | None = None) -> tuple[DataFrame, Series]:
+    rng = np.random.default_rng(0)
+    X = DataFrame(rng.normal(size=(rows, 3)), columns=['f0', 'f1', 'f2'])
+    signal = X.sum(axis=1) + rng.normal(scale=1.0, size=rows)
+    if classes is None:
+        return X, Series(signal, name='target')
+    ranks = signal.rank(method='first').astype(int) - 1
+    return X, Series(ranks * classes // rows, name='target')
+
+
+def make_ensemble(ensemble_class: type, X: DataFrame, model_class: type = XGBRegressorWrapper,
+                  depths: tuple = (1, 4), trainer_class: type = AccurateCrossTrainer, **kwargs):
+    pipeline = NumericPipeline(X)
+    members = []
+    for depth in depths:
+        model = model_class(early_stopping_rounds=3)
+        members.append({'trainer': trainer_class(pipeline, model, n_splits=3, **kwargs),
+                        'params': {'max_depth': depth, 'learning_rate': 0.3}, 'optimizer': None})
+    ensemble = ensemble_class(members=members)
+    if ensemble_class is WeightedEnsemble:
+        ensemble.trials = 20
+    return ensemble, pipeline
+
+
+class TestEnsembleBehaviour(unittest.TestCase):
+
+    def setUp(self):
+        plt.switch_backend('Agg')
+        show = mock.patch.object(plt, 'show')
+        show.start()
+        self.addCleanup(show.stop)
+
+    def tearDown(self):
+        plt.close('all')
+
+    def test_binary_classification_with_auc_returns_probabilities(self):
+        X, y = make_data(classes=2)
+        for ensemble_class in ENSEMBLES:
+            ensemble, pipeline = make_ensemble(ensemble_class, X, XGBClassifierWrapper)
+            ensemble.train(X, y)
+            processed = pipeline.transform(X)
+            predictions = ensemble.predict(processed)
+
+            self.assertEqual(ensemble.get_direction(), OptimizationDirection.MAXIMIZE)
+            np.testing.assert_array_equal(predictions, ensemble.predict_proba(processed))
+            self.assertTrue(((predictions > 0) & (predictions < 1)).all())
+            self.assertGreater(len(np.unique(predictions)), 2)
+            ensemble.show_weights()
+
+    def test_binary_classification_with_accuracy_returns_labels(self):
+        X, y = make_data(classes=2)
+        for ensemble_class in ENSEMBLES:
+            ensemble, pipeline = make_ensemble(ensemble_class, X, XGBClassifierWrapper,
+                                               metric=AccuracyMetric.Accuracy)
+            ensemble.train(X, y)
+            processed = pipeline.transform(X)
+            predictions = ensemble.predict(processed)
+
+            np.testing.assert_array_equal(predictions, (ensemble.predict_proba(processed) > 0.5).astype(int))
+            self.assertTrue(((ensemble.oof_predictions > 0) & (ensemble.oof_predictions < 1)).all().all())
+            self.assertGreater((predictions == y).mean(), 0.6)
+
+    def test_stacked_classification_uses_a_logistic_regression(self):
+        X, y = make_data(classes=2)
+        ensemble, _ = make_ensemble(StackedEnsemble, X, XGBClassifierWrapper)
+        ensemble.validate_models_and_show_leaderboard(X, y)
+
+        self.assertIsInstance(ensemble.meta_learner, LogisticRegression)
+
+    def test_weights_are_optimized_in_the_direction_of_the_metric(self):
+        for metric in (AccuracyMetric.AUC, AccuracyMetric.Accuracy):
+            X, y = make_data(classes=2)
+            ensemble, _ = make_ensemble(WeightedEnsemble, X, XGBClassifierWrapper, metric=metric)
+            scores = []
+            objective = ensemble._objective
+
+            def recording_objective(*args, **kwargs):
+                scores.append(objective(*args, **kwargs))
+                return scores[-1]
+
+            ensemble._objective = recording_objective
+            ensemble.validate_models_and_show_leaderboard(X, y)
+            combined = ensemble._combine(ensemble.oof_predictions)
+            score = ensemble.members[0]['trainer'].calculate_accuracy(ensemble._to_metric_output(combined), y)
+
+            self.assertEqual(score, max(scores), metric)
+
+    def test_leaderboard_is_sorted_best_first(self):
+        for model_class, classes, ascending in ((XGBRegressorWrapper, None, True),
+                                                (XGBClassifierWrapper, 2, False)):
+            X, y = make_data(classes=classes)
+            ensemble, _ = make_ensemble(WeightedEnsemble, X, model_class, depths=(1, 2, 6))
+            ensemble.validate_models_and_show_leaderboard(X, y)
+
+            self.assertEqual(list(ensemble.leaderboard['accuracy']),
+                             sorted(ensemble.leaderboard['accuracy'], reverse=not ascending))
+            self.assertEqual(sorted(ensemble.leaderboard['member']), [0, 1, 2])
+
+    def test_shuffled_y_index_gives_the_same_weights(self):
+        X, y = make_data()
+        labels = np.random.default_rng(1).permutation(len(y))
+        for ensemble_class in ENSEMBLES:
+            combined = []
+            for index in (np.arange(len(y)), labels):
+                indexed_X, indexed_y = X.set_axis(index), y.set_axis(index)
+                ensemble, _ = make_ensemble(ensemble_class, indexed_X)
+                ensemble.validate_models_and_show_leaderboard(indexed_X, indexed_y)
+                self.assertEqual(list(ensemble.oof_predictions.index), list(index))
+                combined.append(ensemble._combine(ensemble.oof_predictions))
+
+            np.testing.assert_allclose(combined[0], combined[1])
+
+    def test_duplicated_y_index_is_rejected(self):
+        X, y = make_data()
+        ensemble, _ = make_ensemble(WeightedEnsemble, X)
+
+        with self.assertRaisesRegex(ValueError, 'unique'):
+            ensemble.validate_models_and_show_leaderboard(X, y.set_axis(np.arange(len(y)) // 2))
+
+    def test_multiclass_is_not_supported(self):
+        X, y = make_data(classes=3)
+        ensemble, _ = make_ensemble(WeightedEnsemble, X, XGBClassifierWrapper)
+
+        with self.assertRaisesRegex(NotImplementedError, 'Multiclass'):
+            ensemble.validate_models_and_show_leaderboard(X, y)
+
+    def test_members_without_predictions_for_every_row_are_rejected(self):
+        X, y = make_data()
+        ensemble, _ = make_ensemble(WeightedEnsemble, X, trainer_class=SimpleTrainer)
+
+        with self.assertRaisesRegex(ValueError, 'cross-validation'):
+            ensemble.validate_models_and_show_leaderboard(X, y)
+
+    def test_members_of_the_same_class_get_their_own_iterations(self):
+        X, y = make_data()
+        ensemble, _ = make_ensemble(WeightedEnsemble, X)
+        ensemble.validate_models_and_show_leaderboard(X, y)
+        ensemble.iterations = [3, 7]
+        ensemble.train(X, y)
+
+        self.assertEqual([model.get_best_iteration() for model in ensemble.models], [3, 7])
+
+    def test_iterations_are_stored_in_member_order(self):
+        X, y = make_data()
+        ensemble, _ = make_ensemble(WeightedEnsemble, X)
+        ensemble.validate_models_and_show_leaderboard(X, y)
+
+        by_member = ensemble.leaderboard.sort_values('member')['iterations']
+        self.assertEqual(ensemble.iterations, list(by_member))
+        self.assertNotEqual(*ensemble.iterations)
+
+    def test_training_twice_replaces_the_models(self):
+        X, y = make_data()
+        for ensemble_class in ENSEMBLES:
+            ensemble, pipeline = make_ensemble(ensemble_class, X)
+            ensemble.train(X, y)
+            first = ensemble.predict(pipeline.transform(X))
+            ensemble.train(X, y)
+
+            self.assertEqual(len(ensemble.models), 2)
+            np.testing.assert_allclose(ensemble.predict(pipeline.transform(X)), first)
+
+    def test_later_trainer_use_does_not_change_the_ensemble(self):
+        X, y = make_data()
+        ensemble, pipeline = make_ensemble(WeightedEnsemble, X)
+        ensemble.train(X, y)
+        processed = pipeline.transform(X)
+        first = ensemble.predict(processed)
+        ensemble.members[0]['trainer'].train_model(X, -y, iterations=2)
+
+        np.testing.assert_array_equal(ensemble.predict(processed), first)
+        np.testing.assert_array_equal(pickle.loads(pickle.dumps(ensemble)).predict(processed), first)
+
+    def test_predict_before_training_raises(self):
+        X, y = make_data()
+        for ensemble_class in ENSEMBLES:
+            ensemble, _ = make_ensemble(ensemble_class, X)
+            with self.assertRaisesRegex(RuntimeError, 'train'):
+                ensemble.predict(X)
+
+            ensemble.models = [XGBRegressorWrapper()]
+            with self.assertRaisesRegex(RuntimeError, 'validate'):
+                ensemble.predict(X)
+
+    def test_validation_is_redone_only_for_different_data(self):
+        X, y = make_data()
+        ensemble, _ = make_ensemble(WeightedEnsemble, X)
+        ensemble.validate_models_and_show_leaderboard(X, y)
+        leaderboard = ensemble.leaderboard
+        ensemble.validate_models_and_show_leaderboard(X.copy(), y.copy())
+        self.assertIs(ensemble.leaderboard, leaderboard)
+
+        ensemble.validate_models_and_show_leaderboard(X.iloc[:90], y.iloc[:90])
+        self.assertIsNot(ensemble.leaderboard, leaderboard)
+        self.assertEqual(len(ensemble.oof_predictions), 90)
+
+    def test_members_must_share_the_pipeline(self):
+        X, _ = make_data()
+        first, _ = make_ensemble(WeightedEnsemble, X)
+        second, _ = make_ensemble(WeightedEnsemble, X)
+
+        with self.assertRaisesRegex(ValueError, 'pipeline'):
+            WeightedEnsemble([first.members[0], second.members[0]])

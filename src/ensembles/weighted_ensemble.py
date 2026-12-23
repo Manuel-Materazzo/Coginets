@@ -1,19 +1,29 @@
 import optuna
-import platform
-import optuna_distributed
 import numpy as np
 import matplotlib.pyplot as plt
 from functools import partial
+from typing import Any
 from pandas import DataFrame, Series
 
 from src.ensembles.ensemble import EnsembleMember, Ensemble
+from src.enums.optimization_direction import OptimizationDirection
 from src.utils.logger import log
 
 
 class WeightedEnsemble(Ensemble):
+    """
+    Combines the members with a weighted average, with weights optimized on their out of fold predictions.
+    All members must share the same pipeline object (see Ensemble).
+    """
 
-    def __init__(self, members: list[EnsembleMember]):
+    def __init__(self, members: list[EnsembleMember], distributed: bool = False):
+        """
+        :param distributed: run the weight search in parallel processes with optuna_distributed.
+            Parallel trials finish in any order, so the weights are no longer reproducible.
+            optuna_distributed does not support this on Windows without a Dask client.
+        """
         super().__init__(members)
+        self.distributed = distributed
         self.trials = 4000
 
     def post_validation_callback(self, X: DataFrame, y: Series, oof_predictions: DataFrame):
@@ -44,8 +54,8 @@ class WeightedEnsemble(Ensemble):
 
     def _optimize_weights(self, oof_predictions: DataFrame, y: Series):
         """
-        Trains each model of the ensemble on half of the provided data, and calculates the optimal ensemble weights.
-        :param oof_predictions:
+        Calculates the ensemble weights that score best on the out of fold predictions.
+        :param oof_predictions: one column per member, with the same row order as y.
         :param y:
         :return:
         """
@@ -67,21 +77,21 @@ class WeightedEnsemble(Ensemble):
         """
         # set log level
         optuna.logging.set_verbosity(optuna.logging.ERROR)
-        optuna_distributed.config.disable_logging()
         # create a study
         sampler = optuna.samplers.CmaEsSampler(seed=0)
-        pruner = optuna.pruners.HyperbandPruner()
-        study = optuna.create_study(sampler=sampler, pruner=pruner, study_name="OptWeights", direction='minimize')
-        # leverage distributed training on linux
-        if platform.system() != 'Windows':
+        direction = 'minimize' if self.get_direction() == OptimizationDirection.MINIMIZE else 'maximize'
+        study = optuna.create_study(sampler=sampler, study_name="OptWeights", direction=direction)
+        if self.distributed:
+            import optuna_distributed
+            optuna_distributed.config.disable_logging()
             study = optuna_distributed.from_study(study)
         # define an objective and start the study
         objective_partial = partial(self._objective, real_values=real_values, predictions_array=predictions_array)
-        study.optimize(objective_partial, n_trials=self.trials, n_jobs=-1)
+        study.optimize(objective_partial, n_trials=self.trials, n_jobs=1)
         # get weights
         return [study.best_params[f"weight{n}"] for n in range(len(predictions_array))]
 
-    def _objective(self, trial, real_values, predictions_array):
+    def _objective(self, trial: Any, real_values: Series, predictions_array: list) -> float:
         """
         Optimization objective for optuna.
         :param trial:
@@ -96,24 +106,10 @@ class WeightedEnsemble(Ensemble):
         predictions = np.average(np.array(predictions_array).T, axis=1, weights=weights)
 
         # Calculate the score for the weighted prediction
-        score = self.members[0]['trainer'].calculate_accuracy(predictions, real_values)
-        return score
+        return self.members[0]['trainer'].calculate_accuracy(self._to_metric_output(predictions), real_values)
 
-    def predict(self, X: DataFrame) -> Series:
-        if len(self.weights) == 0:
-            log.warning("Weights are still not optimized. This probably means the validation was skipped or the callback is set incorrectly.")
-            return Series([])
+    def _is_combiner_fitted(self) -> bool:
+        return self.weights is not None
 
-        if len(self.models) == 0:
-            log.error("No models trained, use train() first")
-            return Series([])
-
-        predictions_array = []
-
-        # for each trained model
-        for model in self.models:
-            # make prediction and add to the prediction list
-            predictions_array.append(model.predict(X))
-
-        weighted_pred = np.average(np.array(predictions_array).T, axis=1, weights=self.weights)
-        return weighted_pred
+    def _combine(self, predictions: DataFrame) -> np.ndarray:
+        return np.average(predictions.to_numpy(), axis=1, weights=self.weights)

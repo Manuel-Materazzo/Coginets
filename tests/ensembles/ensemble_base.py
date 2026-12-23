@@ -1,6 +1,9 @@
 import unittest
 import importlib
 import pkgutil
+from unittest import mock
+
+import matplotlib.pyplot as plt
 
 import src.models as models
 
@@ -8,7 +11,6 @@ from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCo
 from src.trainers.cached_accurate_cross_trainer import CachedAccurateCrossTrainer
 from tests.data_load import load_regression_data
 from tests.dynamic_modules import get_local_classes
-import matplotlib.pyplot as plt
 
 
 class EnsembleBase(unittest.TestCase):
@@ -16,6 +18,15 @@ class EnsembleBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ensemble = None
+
+    def setUp(self):
+        plt.switch_backend('Agg')
+        show = mock.patch.object(plt, 'show')
+        show.start()
+        self.addCleanup(show.stop)
+
+    def tearDown(self):
+        plt.close('all')
 
     @classmethod
     def add_test_method(cls, name, func, **kwargs):
@@ -25,32 +36,37 @@ class EnsembleBase(unittest.TestCase):
         method.__name__ = name
         setattr(cls, name, method)
 
-    def _validate_and_show_weights(self, members, X, y):
+    def _build_ensemble(self, model_classes):
+        X, y = load_regression_data()
+        pipeline = HousingPricesCompetitionDTPipeline(X)
+        members = []
+        for model_class in model_classes:
+            model = model_class(early_stopping_rounds=1)
+            members.append({
+                'trainer': CachedAccurateCrossTrainer(pipeline, model, X, y, n_splits=2),
+                'params': model.get_starter_params(),
+                'optimizer': None
+            })
+        ensemble = self.ensemble(members=members)
+        ensemble.trials = 3  # lower max trials to speed up testing
+        return ensemble, pipeline, X, y
+
+    def _validate_and_show_weights(self, model_classes):
         if self.ensemble is not None:
-            ensemble_instance = self.ensemble(members=members)
-            ensemble_instance.trials = 3  # lower max trials to speed up testing
-            accuracy = ensemble_instance.validate_models_and_show_leaderboard(X, y)
+            ensemble, _, X, y = self._build_ensemble(model_classes)
+            accuracy = ensemble.validate_models_and_show_leaderboard(X, y)
 
-            # disable plot output
-            plt.switch_backend("Agg")
-            plt.ioff()
-
-            ensemble_instance.show_weights()
+            ensemble.show_weights()
 
             self.assertGreaterEqual(accuracy, 0)
 
-    def _fit_and_predict(self, members, X, y):
+    def _fit_and_predict(self, model_classes):
         if self.ensemble is not None:
-            ensemble_instance = self.ensemble(members=members)
-            ensemble_instance.trials = 3  # lower max trials to speed up testing
-            ensemble_instance.train(X, y)
-            pred_X = pipeline.transform(X)
-            predictions = ensemble_instance.predict(pred_X)
-            self.assertIsNotNone(predictions)
+            ensemble, pipeline, X, y = self._build_ensemble(model_classes)
+            ensemble.train(X, y)
+            predictions = ensemble.predict(pipeline.transform(X))
+            self.assertEqual(predictions.shape, (len(X),))
 
-
-regression_X, regression_y = load_regression_data()
-pipeline = HousingPricesCompetitionDTPipeline(regression_X)
 
 models_modules = []
 
@@ -70,41 +86,12 @@ for model_module_1, model_module_2 in combinations:
     # we iterate through the classes of the module, because someone could put more than one, for some godforsaken reason
     for model_name_1, model_obj_1 in get_local_classes(model_module_1):
         for model_name_2, model_obj_2 in get_local_classes(model_module_2):
-            validate_test_name = f'test_validate_and_show_weights_{model_name_1.lower()}_{model_name_2.lower()}'
-            predict_test_name = f'test_fit_and_predict_{model_name_1.lower()}_{model_name_2.lower()}'
-
-            # instantiate model
-            model_instance_1 = model_obj_1(early_stopping_rounds=1)
-            model_instance_2 = model_obj_2(early_stopping_rounds=1)
-
-            members_list = [
-                {
-                    'trainer': CachedAccurateCrossTrainer(pipeline, model_instance_1, regression_X, regression_y,
-                                                         n_splits=2),
-                    'params': model_instance_1.get_starter_params(),
-                    'optimizer': None
-                },
-                {
-                    'trainer': CachedAccurateCrossTrainer(pipeline, model_instance_2, regression_X, regression_y,
-                                                         n_splits=2),
-                    'params': model_instance_2.get_starter_params(),
-                    'optimizer': None
-                }
-            ]
+            suffix = f'{model_name_1.lower()}_{model_name_2.lower()}'
 
             # add dynamic tests
-            EnsembleBase.add_test_method(
-                validate_test_name,
-                EnsembleBase._validate_and_show_weights,
-                members=members_list,
-                X=regression_X,
-                y=regression_y,
-            )
-
-            EnsembleBase.add_test_method(
-                predict_test_name,
-                EnsembleBase._fit_and_predict,
-                members=members_list,
-                X=regression_X,
-                y=regression_y,
-            )
+            EnsembleBase.add_test_method(f'test_validate_and_show_weights_{suffix}',
+                                         EnsembleBase._validate_and_show_weights,
+                                         model_classes=(model_obj_1, model_obj_2))
+            EnsembleBase.add_test_method(f'test_fit_and_predict_{suffix}',
+                                         EnsembleBase._fit_and_predict,
+                                         model_classes=(model_obj_1, model_obj_2))

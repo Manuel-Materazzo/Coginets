@@ -1,12 +1,10 @@
-import hashlib
-
-import pandas as pd
 from pandas import DataFrame, Series
 
 from src.enums.accuracy_metric import AccuracyMetric
 from src.models.model_wrapper import ModelWrapper
 from src.pipelines.dt_pipeline import DTPipeline
 from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
+from src.utils.data_utils import data_fingerprint
 
 
 class CachedAccurateCrossTrainer(AccurateCrossTrainer):
@@ -21,14 +19,8 @@ class CachedAccurateCrossTrainer(AccurateCrossTrainer):
         # copies, so that later in-place preprocessing of the caller's data can be detected
         self.X = X.copy()
         self.y = y.copy()
-        self._data_fingerprint = self.__fingerprint(self.X, self.y)
+        self._data_fingerprint = data_fingerprint(self.X, self.y)
         self.splits = list(super()._get_splits(self.X, self.y))
-
-    @staticmethod
-    def __fingerprint(X: DataFrame, y: Series) -> tuple:
-        row_hashes = tuple(hashlib.sha256(pd.util.hash_pandas_object(data).to_numpy().tobytes()).hexdigest()
-                           for data in (X, y))
-        return tuple(X.dtypes.items()), y.dtype, row_hashes
 
     def _get_splits(self, X: DataFrame, y: Series) -> list[tuple[DataFrame, DataFrame, Series, Series]]:
         return self.splits
@@ -40,7 +32,7 @@ class CachedAccurateCrossTrainer(AccurateCrossTrainer):
 
         X and y must match the data provided at initialization time, as cached splits are used.
         """
-        if self.__fingerprint(X, y) != self._data_fingerprint:
+        if data_fingerprint(X, y) != self._data_fingerprint:
             raise ValueError("X and y must match the data provided at initialization time, "
                              "as this trainer uses cached splits.")
 

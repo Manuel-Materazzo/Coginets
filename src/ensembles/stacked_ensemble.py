@@ -1,18 +1,26 @@
+import numpy as np
 import seaborn as sns
 import matplotlib.pyplot as plt
 from pandas import DataFrame, Series
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 
 from src.ensembles.ensemble import EnsembleMember, Ensemble
+from src.enums.objective import Objective
 from src.utils.logger import log
 
 
 class StackedEnsemble(Ensemble):
+    """
+    Combines the members with a meta-learner fitted on their out of fold predictions:
+    Ridge for regression, LogisticRegression for binary classification.
+    All members must share the same pipeline object (see Ensemble).
+    """
 
     def __init__(self, members: list[EnsembleMember]):
         super().__init__(members)
-        self.meta_learner = None
-        self.trials = None
+        self.meta_learner: Ridge | LogisticRegression | None = None
+        # maximum iterations of the meta-learner, None for the default
+        self.trials: int | None = None
 
     def post_validation_callback(self, X: DataFrame, y: Series, oof_predictions: DataFrame):
         """
@@ -39,7 +47,7 @@ class StackedEnsemble(Ensemble):
 
         # X is metafearures dataframe
         feature_names = self.oof_predictions.columns
-        feature_importances = self.meta_learner.coef_
+        feature_importances = np.ravel(self.meta_learner.coef_)
 
         importance_df = DataFrame({'feature': feature_names, 'importance': feature_importances}).sort_values(
             by='importance', ascending=False)
@@ -59,24 +67,16 @@ class StackedEnsemble(Ensemble):
         :param y:
         :return:
         """
-        self.meta_learner = Ridge(alpha=0.1, random_state=0, max_iter=self.trials)
+        if self.objective == Objective.CLASSIFICATION:
+            self.meta_learner = LogisticRegression(random_state=0, max_iter=self.trials or 1000)
+        else:
+            self.meta_learner = Ridge(alpha=0.1, random_state=0, max_iter=self.trials)
         self.meta_learner.fit(oof_predictions, y)
 
-    def predict(self, X: DataFrame) -> Series:
-        if len(self.models) == 0:
-            log.error("No models trained, use train() first")
-            return Series([])
+    def _is_combiner_fitted(self) -> bool:
+        return self.meta_learner is not None
 
-        oof_predictions = DataFrame()
-
-        i = 0
-        # for each trained model
-        for model in self.models:
-            # make prediction and add to the meta-features dataframe
-            oof_predictions[model.__class__.__name__ + '_' + str(i)] = model.predict(X)
-            i += 1
-
-        # make meta-learner prediction on models output
-        weighted_pred = self.meta_learner.predict(oof_predictions)
-
-        return weighted_pred
+    def _combine(self, predictions: DataFrame) -> np.ndarray:
+        if self.objective == Objective.CLASSIFICATION:
+            return self.meta_learner.predict_proba(predictions)[:, 1]
+        return self.meta_learner.predict(predictions)

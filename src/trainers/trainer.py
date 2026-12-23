@@ -178,6 +178,8 @@ class Trainer(ABC):
         """
         Trains on one train/validation split and scores it. Without iterations, early stopping is used.
         :return: Tuple of (rounds to train, accuracy, prediction comparison or None).
+            For binary classification the comparison also has a 'probabilities' column (positive class),
+            whatever the metric.
         """
         if iterations is None:
             _, processed_val_X = self.train_model(train_X, train_y, val_X, val_y, params=params)
@@ -191,6 +193,11 @@ class Trainer(ABC):
         prediction_comparison = None
         if output_prediction_comparison:
             prediction_comparison = pd.DataFrame({'real_values': val_y, 'predictions': list(predictions)})
+            if self.model_wrapper.get_objective() == Objective.CLASSIFICATION:
+                probabilities = predictions if self.metric == AccuracyMetric.AUC \
+                    else self.model_wrapper.predict_proba(processed_val_X)
+                if np.ndim(probabilities) == 1:
+                    prediction_comparison['probabilities'] = probabilities
 
         return self.model_wrapper.get_best_iteration(), accuracy, prediction_comparison
 

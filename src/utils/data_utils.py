@@ -1,3 +1,4 @@
+import hashlib
 import re
 from pathlib import Path
 
@@ -25,3 +26,12 @@ def load_data(filename: str, target_column: str) -> tuple[DataFrame, Series]:
     y = pruned_data[target_column]
     X = pruned_data.drop([target_column], axis=1)
     return X, y
+
+
+def data_fingerprint(X: DataFrame, y: Series) -> tuple:
+    """
+    Summarizes the content, index and dtypes of X and y, to detect that the data changed.
+    """
+    row_hashes = tuple(hashlib.sha256(pd.util.hash_pandas_object(data).to_numpy().tobytes()).hexdigest()
+                       for data in (X, y))
+    return tuple(X.dtypes.items()), y.dtype, row_hashes
