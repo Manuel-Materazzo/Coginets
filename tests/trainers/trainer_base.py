@@ -37,6 +37,7 @@ class TrainerBase(unittest.TestCase):
 
             trainer_instance.show_loss()
             trainer_instance.show_feature_importance(X)
+            plt.close('all')
             self.assertGreaterEqual(accuracy, 0)
             self.assertGreaterEqual(best_iteration, 0)
             self.assertFalse(prediction_comparison.empty)

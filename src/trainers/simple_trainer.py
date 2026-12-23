@@ -1,8 +1,8 @@
-import pandas as pd
 from pandas import DataFrame, Series
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 from src.enums.accuracy_metric import AccuracyMetric
+from src.enums.objective import Objective
 from src.models.model_wrapper import ModelWrapper
 from src.pipelines.dt_pipeline import DTPipeline
 from src.trainers.trainer import Trainer
@@ -11,9 +11,23 @@ from src.utils.logger import log
 
 class SimpleTrainer(Trainer):
 
-    def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric = AccuracyMetric.MAE,
-                 grouping_columns: list[str] = None, n_splits: int = 5):
+    def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
+                 grouping_columns: list[str] | None = None, n_splits: int = 5):
         super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits)
+
+    def _split(self, X: DataFrame, y: Series) -> tuple[DataFrame, DataFrame, Series, Series]:
+        """
+        Holds out about 25% of the data: whole groups when there are grouping columns,
+        otherwise rows (stratified by class for classification).
+        """
+        groups = self.get_groups(X)
+        if groups is not None:
+            splitter = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=0)
+            train_index, val_index = next(splitter.split(X, y, groups))
+            return X.iloc[train_index], X.iloc[val_index], y.iloc[train_index], y.iloc[val_index]
+
+        stratify = y if self.model_wrapper.get_objective() == Objective.CLASSIFICATION else None
+        return train_test_split(X, y, random_state=0, stratify=stratify)
 
     def validate_model(self, X: DataFrame, y: Series, log_level=1, iterations=None, params=None,
                        output_prediction_comparison=False) -> tuple[float, int, DataFrame]:
@@ -29,26 +43,11 @@ class SimpleTrainer(Trainer):
         :param params:
         :return:
         """
-        # Split into validation and training data
-        train_X, val_X, train_y, val_y = train_test_split(X, y, random_state=0)
-        # Get trained model
         self.evals = []
-        if iterations is None:
-            _, processed_val_X = self.train_model(train_X, train_y, val_X, val_y, params=params)
-        else:
-            self.train_model(train_X, train_y, iterations=iterations, params=params)
-            processed_val_X = self.pipeline.transform(val_X)
-        # Predict validation y using validation X
-        predictions = self.get_predictions(processed_val_X)
-        # Calculate accuracy
-        accuracy = self.calculate_accuracy(predictions, val_y)
+        best_iteration, accuracy, prediction_comparison = self._train_and_score(
+            *self._split(X, y), iterations=iterations, params=params,
+            output_prediction_comparison=output_prediction_comparison)
         if log_level > 0:
             log.result("Validation {}".format(self.metric.value), accuracy)
 
-        # create a dataframe with comparison
-        if output_prediction_comparison:
-            prediction_comparison = pd.DataFrame({'real_values': val_y, 'predictions': list(predictions)})
-        else:
-            prediction_comparison = None
-
-        return accuracy, self.model_wrapper.get_best_iteration(), prediction_comparison
+        return accuracy, best_iteration, prediction_comparison

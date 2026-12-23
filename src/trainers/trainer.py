@@ -6,6 +6,7 @@ import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 from pandas import DataFrame, Series
+from matplotlib.figure import Figure
 from sklearn.metrics import confusion_matrix, mean_absolute_error, mean_squared_error, roc_auc_score, accuracy_score, \
     cohen_kappa_score
 from sklearn.model_selection import KFold, StratifiedGroupKFold, StratifiedKFold, GroupKFold
@@ -16,6 +17,7 @@ from src.models.model_inference_wrapper import ModelInferenceWrapper
 from src.models.model_wrapper import ModelWrapper
 from src.pipelines.dt_pipeline import DTPipeline
 from abc import ABC, abstractmethod
+from typing import Any
 
 from src.utils.logger import log
 from src.utils.paths import get_target_dir
@@ -39,9 +41,16 @@ class Trainer(ABC):
     _REGRESSION_METRICS = {AccuracyMetric.MAE, AccuracyMetric.MSE, AccuracyMetric.RMSE}
     _CLASSIFICATION_METRICS = {AccuracyMetric.AUC, AccuracyMetric.Accuracy, AccuracyMetric.QWK}
 
-    def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric = AccuracyMetric.MAE,
-                 grouping_columns: list[str] = None, n_splits: int = 5):
+    def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
+                 grouping_columns: list[str] | None = None, n_splits: int = 5):
+        """
+        :param metric: defaults to MAE for regression and AUC for classification.
+        :param grouping_columns: rows sharing the same values in these columns are never split between
+            training and validation. The columns are still passed to the pipeline.
+        """
         objective = model_wrapper.get_objective()
+        if metric is None:
+            metric = AccuracyMetric.MAE if objective == Objective.REGRESSION else AccuracyMetric.AUC
         if objective == Objective.REGRESSION and metric not in self._REGRESSION_METRICS:
             raise ValueError(f"Metric {metric.value} is not compatible with {objective.value} objective")
         if objective == Objective.CLASSIFICATION and metric not in self._CLASSIFICATION_METRICS:
@@ -50,7 +59,7 @@ class Trainer(ABC):
         self.pipeline: DTPipeline = pipeline
         self.metric: AccuracyMetric = metric
         self.model_wrapper = model_wrapper
-        self.grouping_columns = grouping_columns
+        self.grouping_columns = grouping_columns or None
         self.n_splits = n_splits
         self.evals: list = []
 
@@ -64,7 +73,19 @@ class Trainer(ABC):
     def get_model_name(self) -> str:
         return type(self.model_wrapper).__name__
 
-    def get_kfold_type(self) -> any:
+    def get_groups(self, X: DataFrame) -> np.ndarray | None:
+        """
+        Builds one group id per row out of the grouping columns (one per distinct combination of values).
+        :param X:
+        :return: 1-D array of group ids, or None when there are no grouping columns.
+        """
+        if self.grouping_columns is None:
+            return None
+
+        grouped = X.groupby(list(self.grouping_columns), dropna=False, observed=True)
+        return grouped.ngroup().to_numpy()
+
+    def get_kfold_type(self) -> Any:
         """
         Gets the type of kfold used for training based on model parameters.
         :return:
@@ -82,7 +103,13 @@ class Trainer(ABC):
         else:
             raise ValueError(f"Unsupported objective: {self.model_wrapper.get_objective()}")
 
-    def show_feature_importance(self, X: DataFrame):
+    def show_feature_importance(self, X: DataFrame) -> Figure:
+        """
+        Plots the importance of the features of the last trained model, as a percentage of all features.
+        After a cross validation, that is the model and pipeline of the last fold.
+        :param X:
+        :return: the plotted figure.
+        """
         # Apply the same transformations as the training process
         processed_X = self.pipeline.transform(X)
 
@@ -90,40 +117,37 @@ class Trainer(ABC):
         features = list(processed_X.columns)
         importance_df = self.model_wrapper.get_feature_importance(features)
 
-        # Convert to percentage
-        total_importance = importance_df['importance'].sum()
-        importance_df['importance'] = importance_df['importance'] / total_importance * 100
-
         log.table(importance_df)
         # plot it!
-        plt.figure(figsize=(12, 8))
+        figure = plt.figure(figsize=(12, 8))
+        sns.barplot(data=importance_df, x='importance', y='feats')
         plt.xlabel('Importance %')
         plt.ylabel('Feature Type__Name')
-        sns.barplot(data=importance_df, x='importance', y='feats')
         plt.show()
+        return figure
 
-    def show_loss(self):
+    def show_loss(self) -> Figure:
+        """
+        Plots the evaluation metric of the model over the iterations, one line per early-stopped training.
+        :return: the plotted figure.
+        """
         if len(self.evals) == 0:
             raise ValueError("No model has been fitted with an evaluation set")
 
-        plt.figure(figsize=(12, 6))
+        figure = plt.figure(figsize=(12, 6))
         plt.xlabel('Iterations')
-        plt.ylabel(self.metric.value)
         plt.title('Loss Over Iterations')
 
-        i = 0
-
         # add a line to the plot for each training done
-        for eval_round in self.evals:
+        for i, eval_round in enumerate(self.evals):
             validation_name = next(iter(eval_round))
-            accuracy_metric_name = next(iter(eval_round[validation_name]))
-            epochs = len(eval_round[validation_name][accuracy_metric_name])
-            x_axis = range(0, epochs)
-            plt.plot(x_axis, eval_round[validation_name][accuracy_metric_name], label='Split-{}'.format(i))
-            i = i + 1
+            metric_name, values = next(iter(eval_round[validation_name].items()))
+            plt.ylabel(metric_name)
+            plt.plot(range(len(values)), values, label='Split-{}'.format(i))
 
         plt.legend()
         plt.show()
+        return figure
 
     def train_model(self, train_X: DataFrame, train_y: Series, val_X: DataFrame = None, val_y: Series = None,
                     iterations=1000, params=None) -> tuple[ModelWrapper, DataFrame | None]:
@@ -152,6 +176,28 @@ class Trainer(ABC):
             self.model_wrapper.fit(processed_train_X, train_y, iterations, params)
 
         return self.model_wrapper, processed_val_X
+
+    def _train_and_score(self, train_X: DataFrame, val_X: DataFrame, train_y: Series, val_y: Series,
+                         iterations: int | None = None, params: dict | None = None,
+                         output_prediction_comparison: bool = False) -> tuple[int, float, DataFrame | None]:
+        """
+        Trains on one train/validation split and scores it. Without iterations, early stopping is used.
+        :return: Tuple of (rounds to train, accuracy, prediction comparison or None).
+        """
+        if iterations is None:
+            _, processed_val_X = self.train_model(train_X, train_y, val_X, val_y, params=params)
+        else:
+            self.train_model(train_X, train_y, iterations=iterations, params=params)
+            processed_val_X = self.pipeline.transform(val_X)
+
+        predictions = self.get_predictions(processed_val_X)
+        accuracy = self.calculate_accuracy(predictions, val_y)
+
+        prediction_comparison = None
+        if output_prediction_comparison:
+            prediction_comparison = pd.DataFrame({'real_values': val_y, 'predictions': list(predictions)})
+
+        return self.model_wrapper.get_best_iteration(), accuracy, prediction_comparison
 
     @abstractmethod
     def validate_model(self, X: DataFrame, y: Series, log_level=1, iterations=None, params=None,
@@ -200,13 +246,15 @@ class Trainer(ABC):
         return mean_accuracy, optimal_boost_rounds, oof_prediction_comparisons
 
     @staticmethod
-    def show_confusion_matrix(real_values: Series, predictions):
+    def show_confusion_matrix(real_values: Series, predictions) -> Figure:
         cm = confusion_matrix(real_values, predictions)
+        figure = plt.figure()
         sns.heatmap(cm, annot=True, fmt='', cmap='Blues')
         plt.title('Confusion Matrix')
         plt.xlabel('Predicted')
         plt.ylabel('Real Data')
         plt.show()
+        return figure
 
     def get_predictions(self, X: DataFrame) -> Series:
         if self.metric == AccuracyMetric.AUC:
@@ -229,7 +277,7 @@ class Trainer(ABC):
             case AccuracyMetric.RMSE:
                 return math.sqrt(mean_squared_error(real_values, predictions))
             case AccuracyMetric.AUC:
-                return roc_auc_score(real_values, predictions)
+                return roc_auc_score(real_values, predictions, multi_class='ovr')
             case AccuracyMetric.Accuracy:
                 return accuracy_score(real_values, predictions)
             case AccuracyMetric.QWK:

@@ -128,11 +128,11 @@ class TabNetBaseWrapper(ModelWrapper):
             raise ValueError("No model has been fitted")
 
         history = self.model.history.history
-        losses = next((value for key, value in history.items() if key.startswith('valid_')), None)
-        if losses is None:
+        key = next((key for key in history if key.startswith('valid_')), None)
+        if key is None:
             raise ValueError("No validation history: the model was fitted without an evaluation set")
 
-        return {'0': {'loss': losses}}
+        return {'0': {key.removeprefix('valid_'): history[key]}}
 
     def get_feature_importance(self, features) -> DataFrame:
         if self.model is None:
