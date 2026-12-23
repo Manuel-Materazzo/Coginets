@@ -1,3 +1,6 @@
+# Runtime dependencies: training, hyperparameter tuning and the inference API.
+# The extra index serves the CPU-only torch wheels: on Linux, PyPI's default ones carry gigabytes of CUDA libraries.
+--extra-index-url https://download.pytorch.org/whl/cpu
 fastapi==0.115.4
 hyperopt==0.2.7
 matplotlib==3.9.2
@@ -14,4 +17,5 @@ catboost==1.2.7
 lightgbm==4.5.0
 cmaes==0.11.1
 pytorch-tabnet==4.1.0
+torch==2.10.0
 setuptools==81

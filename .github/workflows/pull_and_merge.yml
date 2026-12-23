@@ -8,6 +8,21 @@ on:
 #    - cron: '0 0 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  # your project's own paths: the sync never changes them, not even by adding files
+  PROTECTED_PATHS: >-
+    src/main.py
+    src/main_ensemble.py
+    src/pipelines/
+    src/preprocessors/
+    resources/
+    .github/
+    README.md
+
 jobs:
   pull_and_merge:
     runs-on: ubuntu-latest
@@ -15,47 +30,67 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          token: ${{ secrets.ACTIONS_PAT }}
 
       - name: Set up Git config
-        run: |
-          git config --global user.name "${{ secrets.GIT_USER_NAME }}"
-          git config --global user.email "${{ secrets.GIT_USER_EMAIL }}"
-
-      - name: Authenticate with PAT
         env:
-          ACTIONS_PAT: ${{ secrets.ACTIONS_PAT }}
+          GIT_USER_NAME: ${{ secrets.GIT_USER_NAME }}
+          GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
         run: |
-          git remote set-url origin https://${{ secrets.ACTIONS_PAT }}@github.com/[REPO URL].git
+          git config user.name "$GIT_USER_NAME"
+          git config user.email "$GIT_USER_EMAIL"
 
-      - name: Pull changes from Coginets
-        continue-on-error: true
+      - name: Merge changes from Coginets
+        id: merge
         run: |
           git remote add coginets https://github.com/Manuel-Materazzo/Coginets.git
           git fetch coginets
-          git config pull.rebase false
-          git pull coginets master --allow-unrelated-histories
 
-      - name: Resolve conflicts automatically
-        run: |
-          git checkout --theirs .
-          git checkout --ours src/main.py
-          git checkout --ours src/pipelines/housing_prices_competition_dt_pipeline.py
-          git checkout --ours resources/
-          git checkout --ours .github/
-          git checkout --ours README.md
-          git add . 
-          git reset src/pipelines/housing_prices_competition_dt_pipeline.py resources/ .github/ README.md src/main_ensemble.py
+          if git merge-base --is-ancestor coginets/master HEAD; then
+            echo "Already up to date"
+            exit 0
+          fi
 
-      - name: Push changes to new branch
-        continue-on-error: true
-        env:
-          ACTIONS_PAT: ${{ secrets.ACTIONS_PAT }}
-        run: |
-          git branch -D conflict-resolution || true
-          git checkout -b conflict-resolution
-          git add .
-          git reset src/pipelines/housing_prices_competition_dt_pipeline.py resources/ .github/ README.md src/main_ensemble.py
+          git checkout -B conflict-resolution
+          # conflicting hunks take the Coginets version; a failure is fine only if the merge has started
+          git merge --no-commit --no-ff -X theirs --allow-unrelated-histories coginets/master \
+            || git rev-parse --verify MERGE_HEAD
+
+          # protected paths go back to your version
+          for path in $PROTECTED_PATHS; do
+            if [ -n "$(git ls-files -- "$path")$(git ls-tree --name-only HEAD -- "$path")" ]; then
+              git restore --source=HEAD --staged --worktree -- "$path"
+            fi
+          done
+
+          # conflicts that -X theirs can't settle (one side deleted or renamed the file) take Coginets' side too
+          git diff --name-only --diff-filter=U | while IFS= read -r file; do
+            if [ -n "$(git ls-files --unmerged -- "$file" | awk '$3 == 3')" ]; then
+              git checkout --theirs -- "$file"
+              git add -- "$file"
+            else
+              git rm --quiet -- "$file"
+            fi
+          done
+
           git commit -m "Pull changes from Coginets"
-          git push -u origin conflict-resolution --force
-          gh auth login --with-token <<<"${{ secrets.ACTIONS_PAT }}"
-          gh pr create --title "Resolve merge conflicts or updates" --body "This PR resolves merge conflicts or includes updates that occurred during the sync." --head conflict-resolution --base master
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push changes and open a pull request
+        if: steps.merge.outputs.merged == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.ACTIONS_PAT }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          git push --force-with-lease -u origin conflict-resolution
+
+          open_pr=$(gh pr list --repo "$REPOSITORY" --head conflict-resolution --base master --state open \
+            --json number --jq '.[].number')
+          if [ -z "$open_pr" ]; then
+            gh pr create --repo "$REPOSITORY" --head conflict-resolution --base master \
+              --title "Resolve merge conflicts or updates" \
+              --body "This PR resolves merge conflicts or includes updates that occurred during the sync."
+          fi

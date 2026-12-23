@@ -9,3 +9,5 @@ __pycache__
 /coverage.xml
 .coverage
 catboost_info
+/resources/cmi-problematic-internet-usage/
+.superpowers/

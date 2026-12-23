@@ -52,14 +52,18 @@ Note: The live preview will cold-start as you enter the link, it could take up t
 
 ### 🐳 Docker prebuilt
 
+Images are published for `linux/amd64` only: the model is trained while the image is built, which is too slow under
+emulation and could give each architecture a different model. On ARM hosts add `--platform linux/amd64`, or build the
+image yourself.
+
 1. **Pull the Docker Image**:
    ```sh
-   docker pull ghcr.io/manuel-materazzo/coginets-example:latest
-    ```
+   docker pull ghcr.io/manuel-materazzo/coginets:latest
+   ```
 2. **Run the Container**:
    ```sh
-   docker run -d -p 8080:80 manuel-materazzo/coginets-example
-    ```
+   docker run -d -p 8080:8080 ghcr.io/manuel-materazzo/coginets:latest
+   ```
 
 ### 🐳🔧 Docker compose self-build
 
@@ -68,6 +72,17 @@ Note: The live preview will cold-start as you enter the link, it could take up t
    docker-compose up
    ```
 
+### 🐳📦 Image with your own artifacts
+
+`Dockerfile-pretrained` skips training and serves the content of `target/`. Fill it first (`python -m src.main`), then:
+
+```sh
+docker build -f Dockerfile-pretrained -t coginets .
+```
+
+It needs BuildKit (the default builder), which reads `Dockerfile-pretrained.dockerignore` to keep `target/` in the
+build.
+
 ### 📦 Manual installation
 
 1. **Clone Coginets repository**:
@@ -75,10 +90,51 @@ Note: The live preview will cold-start as you enter the link, it could take up t
    git clone https://github.com/Manuel-Materazzo/Coginets.git
    cd Coginets
    ```
-2. **Install the required dependencies**:
+2. **Install the required dependencies** (Python 3.10):
    ```sh
-   pip install -r requirements.txt
+   pip install -r src/requirements.txt
    ```
+3. **Train the model and start the API**:
+   ```sh
+   python -m src.main
+   uvicorn src.api:app --port 8080
+   ```
+
+`src/requirements.txt` holds only what training and the API need. Use `src/requirements-dev.txt` to also get the test
+tools and the optional features: distributed tuning (`distributed=True`), the text utilities
+(`src/utils/text_transformation_utils.py`) and the synthetic data generator (`scripts/dataset_creator.py`). `torch` is
+installed from the CPU-only index; for GPU training on Linux, change the index in `src/requirements-core.txt`.
+
+## 🌐 Inference API
+
+`POST /predict` takes a list of rows. Every field may be `null` or left out, and the pipeline imputes it; unknown
+fields are rejected with a 422. `GET /health` returns the status and a summary of the artifact manifest.
+
+| Variable                | Default    | Description                                          |
+|:------------------------|:-----------|:-----------------------------------------------------|
+| `COGINETS_TARGET_DIR`   | `./target` | Directory the artifacts are saved to and loaded from |
+| `COGINETS_CORS_ORIGINS` | `*`        | Comma-separated list of allowed origins              |
+| `COGINETS_MAX_BATCH`    | `1000`     | Maximum number of rows per `/predict` request        |
+
+uvicorn also reads `WEB_CONCURRENCY` (number of workers, default 1) and `FORWARDED_ALLOW_IPS` (proxies whose
+`X-Forwarded-*` headers are trusted).
+
+> [!WARNING]
+> The API has **no authentication** and no rate limiting, and apart from the row cap it doesn't limit the size of the
+> request body. Don't expose it to untrusted networks without a reverse proxy that adds these.
+
+The artifacts are pickles, which can run code when loaded: only serve a target directory you trust. `main.py` and
+`main_ensemble.py` write `target/manifest.json` with a SHA-256 per artifact, and the API refuses to start if a file
+doesn't match it. If you save artifacts yourself, for example in a notebook, call `save_manifest()` (from
+`src.utils.manifest`) afterwards. Retrain artifacts created with an earlier version of Coginets.
+
+## 🔄 Syncing with the base repository
+
+The `Pull and Merge from Coginets` workflow merges the base repository into a `conflict-resolution` branch and opens a
+pull request. Conflicts take the Coginets version, **except** for `src/main.py`, `src/main_ensemble.py`,
+`src/pipelines/`, `src/preprocessors/`, `resources/`, `.github/` and `README.md`, which are never changed: apply
+upstream changes there by hand. It needs the secrets `ACTIONS_PAT`, `GIT_USER_NAME` and `GIT_USER_EMAIL`. Merge the
+pull request with a merge commit, so that the next sync starts from it.
 
 ## 📄 License
 

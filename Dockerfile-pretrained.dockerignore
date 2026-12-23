@@ -1,0 +1,20 @@
+# .dockerignore of Dockerfile-pretrained: like .dockerignore, but it keeps target/ and no dataset
+.git/
+.github/
+.idea/
+.superpowers/
+.pytest_cache/
+**/.venv/
+**/__pycache__/
+**/catboost_info/
+**/*.pyc
+scripts/
+tests/
+src/submission.csv
+.coverage
+coverage.xml
+*.md
+LICENSE
+.gitattributes
+.gitignore
+resources/
