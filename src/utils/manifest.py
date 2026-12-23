@@ -26,7 +26,10 @@ class ArtifactMismatchError(RuntimeError):
     """The artifacts on disk are not the ones listed in the manifest."""
 
 
-def _current_versions() -> dict[str, str | None]:
+def current_versions() -> dict[str, str | None]:
+    """
+    The Python version and the installed versions of the libraries models depend on (None if missing).
+    """
     versions: dict[str, str | None] = {'python': platform.python_version()}
     for library in _LIBRARIES:
         try:
@@ -49,7 +52,7 @@ def save_manifest() -> None:
     target_dir = get_target_dir()
     manifest = {
         'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'versions': _current_versions(),
+        'versions': current_versions(),
         'artifacts': {name: _sha256(target_dir / name) for name in ARTIFACT_FILES
                       if name in REQUIRED_ARTIFACT_FILES or (target_dir / name).is_file()},
     }
@@ -81,7 +84,7 @@ def verify_manifest(target_dir: Path) -> dict | None:
         raise ArtifactMismatchError(f"Artifacts in {target_dir} don't match {MANIFEST_FILE}: {', '.join(mismatched)}. "
                                     f"Train again, or call save_manifest() if you saved them yourself.")
 
-    for name, current in _current_versions().items():
+    for name, current in current_versions().items():
         saved = manifest['versions'].get(name)
         if saved != current:
             _logger.warning(f"Artifacts were saved with {name} {saved}, but {current} is installed")

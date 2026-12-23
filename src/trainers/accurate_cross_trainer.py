@@ -73,6 +73,7 @@ class AccurateCrossTrainer(Trainer):
                     output_prediction_comparison=output_prediction_comparison)
 
                 if prediction_comparison is not None:
+                    prediction_comparison['fold'] = len(cv_scores)
                     oof_comparisons_dataframes.append(prediction_comparison)
                 if keep_models:
                     # the per-fold copies are not reused, only the trainer's own pipeline must be copied

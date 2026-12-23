@@ -54,6 +54,8 @@ class SimpleTrainer(Trainer):
         best_iteration, accuracy, prediction_comparison = self._train_and_score(
             *self._split(X, y), iterations=iterations, params=params,
             output_prediction_comparison=output_prediction_comparison)
+        if prediction_comparison is not None:
+            prediction_comparison['fold'] = 0
         if on_fold is not None:
             on_fold(0, accuracy)
         self._record_validation(X, y, params, best_iteration,

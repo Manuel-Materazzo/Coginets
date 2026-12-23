@@ -12,6 +12,10 @@ The only persistent state is one folder on the file system. Its location is conf
 | `pipeline.pkl` | Only in bundles saved before ADR 0010, whose model takes transformed rows: the fitted transformation pipeline |
 | `manifest.json` | Creation time, Python and library versions, SHA-256 of every file above that is present |
 
+## Runs
+
+Experiments can save their predictions in `runs/<name>/` inside the same folder: `oof.csv` (row label, out-of-fold prediction, fold number), `test.csv` (row label, test prediction) when test rows were given, and `run.json` (score, metric, parameters, creation time and library versions; parameters that are not plain JSON are written as their text form). For binary classification the predictions are positive-class probabilities. Runs are plain files, not artifacts: the API ignores them and the manifest doesn't list them.
+
 ## Manifest rules
 
 The training scripts write the manifest last. Anyone saving artifacts by hand (for example from a notebook) must write it again afterwards.

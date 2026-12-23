@@ -41,6 +41,10 @@ The weight search can optionally run in parallel, with the same trade-off as in 
 - Multiclass targets are rejected.
 - Predictions take raw rows: each member's final model transforms them with its own fitted pipelines.
 
+## Blending saved runs
+
+Runs saved by experiments (see [artifacts](artifacts-and-storage.md#runs)) can be blended without their trainers. Loading several runs aligns them on the rows of the first, and refuses runs on other rows, with other folds, or where only some have test predictions. Blending fits a combiner on their out-of-fold predictions, scores it by cross-fitting over their folds (as for an ensemble), and combines their test predictions into the metric's output, ready for a submission file with the competition's id column.
+
 ## Ensemble score
 
 Validation returns, and keeps, a cross-fitted score of the combination. For each fold, a new combiner is fitted on the out-of-fold predictions of the other folds and scores that fold's rows, with the ensemble metric. The fold scores are averaged, as members' scores are, so the two compare directly. It is logged next to the best single member and the mean of the members, to show whether combining helped.
