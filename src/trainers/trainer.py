@@ -1,6 +1,5 @@
 import math
 import pickle
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -19,20 +18,19 @@ from src.pipelines.dt_pipeline import DTPipeline
 from abc import ABC, abstractmethod
 
 from src.utils.logger import log
-
-
-_TARGET_DIR = Path(__file__).resolve().parent.parent.parent / 'target'
+from src.utils.paths import get_target_dir
 
 
 def save_model(model: ModelInferenceWrapper):
-    _TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    target_dir = get_target_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
 
-    with open(_TARGET_DIR / 'model.pkl', 'wb') as file:
+    with open(target_dir / 'model.pkl', 'wb') as file:
         pickle.dump(model, file)
 
 
 def load_model() -> ModelInferenceWrapper:
-    with open(_TARGET_DIR / 'model.pkl', 'rb') as file:
+    with open(get_target_dir() / 'model.pkl', 'rb') as file:
         return pickle.load(file)
 
 

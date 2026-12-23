@@ -1,10 +1,10 @@
-import os
 import unittest
 
 import pandas as pd
 
 from src.preprocessors.data_preprocessor import DataPreprocessor, load_preprocessor
 from src.preprocessors.empty_data_preprocessor import EmptyDataPreprocessor
+from src.utils.paths import get_target_dir
 from tests.data_load import load_regression_data
 
 
@@ -27,8 +27,8 @@ class TestEmptyDataPreprocessor(unittest.TestCase):
     def test_save_preprocessor(self):
         preprocessor = EmptyDataPreprocessor()
         preprocessor.save_preprocessor()
-        file_path = os.path.dirname(os.path.realpath(__file__)) + '/../target/preprocessor.pkl'
-        self.assertTrue(os.path.exists(file_path))
+        file_path = get_target_dir() / 'preprocessor.pkl'
+        self.assertTrue(file_path.exists())
 
     def test_load_preprocessor(self):
         preprocessor = EmptyDataPreprocessor()

@@ -28,12 +28,12 @@ with log.group("Setup"):
     save_data_model(X)
     log.success("Data model saved")
 
-# instantiate data pipeline and preprocessor
+# preprocess data before building the pipeline, so it sees the final columns
 preprocessor = EmptyDataPreprocessor()
-pipeline = HousingPricesCompetitionDTPipeline(X)
-
-# preprocess data
 preprocessor.preprocess_data(X)
+
+# instantiate data pipeline
+pipeline = HousingPricesCompetitionDTPipeline(X)
 
 # pick a model, a trainer and an optimizer
 model_type = XGBRegressorWrapper(early_stopping_rounds=10)

@@ -1,9 +1,8 @@
-import os
 import unittest
-import pytest
 
 from src.pipelines.dt_pipeline import load_pipeline, save_data_model
 from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
+from src.utils.paths import get_target_dir
 from tests.data_load import load_regression_data
 
 
@@ -21,15 +20,15 @@ class TestPipelinesUtils(unittest.TestCase):
     def test_pipeline_save(self):
         pipeline = HousingPricesCompetitionDTPipeline(self.X)
         pipeline.save_pipeline()
-        file_path = os.path.dirname(os.path.realpath(__file__)) + '/../target/pipeline.pkl'
-        self.assertTrue(os.path.exists(file_path))
+        file_path = get_target_dir() / 'pipeline.pkl'
+        self.assertTrue(file_path.exists())
 
     def test_data_model_save(self):
         save_data_model(self.X)
-        file_path = os.path.dirname(os.path.realpath(__file__)) + '/../target/data-model.json'
-        self.assertTrue(os.path.exists(file_path))
+        file_path = get_target_dir() / 'data-model.json'
+        self.assertTrue(file_path.exists())
 
-    @pytest.mark.skipif("CI" in os.environ, reason="Skipped in CI: pipeline.pkl not available")
     def test_pipeline_load(self):
+        HousingPricesCompetitionDTPipeline(self.X).save_pipeline()
         pipeline = load_pipeline()
-        self.assertIsNotNone(pipeline)
+        self.assertIsInstance(pipeline, HousingPricesCompetitionDTPipeline)

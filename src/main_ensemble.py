@@ -7,6 +7,7 @@ from src.models.catboost_regressor import CatBoostRegressorWrapper
 
 from src.pipelines.dt_pipeline import save_data_model
 from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
+from src.preprocessors.empty_data_preprocessor import EmptyDataPreprocessor
 
 from src.trainers.cached_accurate_cross_trainer import CachedAccurateCrossTrainer
 
@@ -26,6 +27,10 @@ with log.group("Setup"):
     log.info("Saving data model...")
     save_data_model(X)
     log.success("Data model saved")
+
+# preprocess data before building the pipeline, so it sees the final columns
+preprocessor = EmptyDataPreprocessor()
+preprocessor.preprocess_data(X)
 
 # instantiate data pipeline
 pipeline = HousingPricesCompetitionDTPipeline(X)
@@ -73,6 +78,9 @@ with log.group("Full Ensemble Training"):
     log.success("Ensemble trained")
 
 with log.group("Saving Artifacts"):
+    preprocessor.save_preprocessor()
+    log.success("Preprocessor saved")
+
     pipeline.save_pipeline()
     log.success("Pipeline saved")
 

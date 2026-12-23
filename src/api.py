@@ -2,7 +2,6 @@ import pickle
 import json
 import uvicorn
 import pandas as pd
-from pathlib import Path
 from pydoc import locate
 from typing import List, Type
 from fastapi import FastAPI, HTTPException
@@ -14,15 +13,17 @@ from pydantic.main import ModelT
 
 from src.pipelines.dt_pipeline import DTPipeline
 from src.preprocessors.data_preprocessor import DataPreprocessor
+from src.utils.paths import get_target_dir
 
-_TARGET_DIR = Path(__file__).resolve().parent.parent / 'target'
-
-model = pickle.load(open(_TARGET_DIR / "model.pkl", "rb"))
-preprocessor: DataPreprocessor = pickle.load(open(_TARGET_DIR / "preprocessor.pkl", "rb"))
-pipeline: DTPipeline = pickle.load(open(_TARGET_DIR / "pipeline.pkl", "rb"))
+with open(get_target_dir() / "model.pkl", "rb") as f:
+    model = pickle.load(f)
+with open(get_target_dir() / "preprocessor.pkl", "rb") as f:
+    preprocessor: DataPreprocessor = pickle.load(f)
+with open(get_target_dir() / "pipeline.pkl", "rb") as f:
+    pipeline: DTPipeline = pickle.load(f)
 
 # Load configuration file
-with open(_TARGET_DIR / 'data-model.json', 'r') as f:
+with open(get_target_dir() / 'data-model.json', 'r') as f:
     config = json.load(f)
 
 

@@ -3,7 +3,6 @@ import pickle
 import pandas as pd
 import json
 from abc import ABC, abstractmethod
-from pathlib import Path
 from pandas import DataFrame
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
@@ -11,12 +10,11 @@ from sklearn.preprocessing import OneHotEncoder
 from sklearn import set_config
 
 from src.utils.json_utils import map_dtype
-
-_TARGET_DIR = Path(__file__).resolve().parent.parent.parent / 'target'
+from src.utils.paths import get_target_dir
 
 
 def load_pipeline() -> any:
-    with open(_TARGET_DIR / 'pipeline.pkl', 'rb') as file:
+    with open(get_target_dir() / 'pipeline.pkl', 'rb') as file:
         return pickle.load(file)
 
 
@@ -25,10 +23,11 @@ def save_data_model(X: DataFrame):
         "fields": {col: map_dtype(dtype) for col, dtype in X.dtypes.items()}
     }
 
-    _TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    target_dir = get_target_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
 
     # Save config dictionary as JSON file
-    with open(_TARGET_DIR / 'data-model.json', 'w+') as f:
+    with open(target_dir / 'data-model.json', 'w+') as f:
         json.dump(config, f, indent=4)
 
 
@@ -102,7 +101,8 @@ class DTPipeline(ABC):
         return None
 
     def save_pipeline(self):
-        _TARGET_DIR.mkdir(parents=True, exist_ok=True)
+        target_dir = get_target_dir()
+        target_dir.mkdir(parents=True, exist_ok=True)
 
-        with open(_TARGET_DIR / 'pipeline.pkl', 'wb') as file:
+        with open(target_dir / 'pipeline.pkl', 'wb') as file:
             pickle.dump(self, file)

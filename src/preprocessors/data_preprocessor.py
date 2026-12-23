@@ -1,14 +1,13 @@
 import pickle
 from abc import ABC, abstractmethod
-from pathlib import Path
 
 from pandas import DataFrame
 
-_TARGET_DIR = Path(__file__).resolve().parent.parent.parent / 'target'
+from src.utils.paths import get_target_dir
 
 
 def load_preprocessor() -> any:
-    with open(_TARGET_DIR / 'preprocessor.pkl', 'rb') as file:
+    with open(get_target_dir() / 'preprocessor.pkl', 'rb') as file:
         return pickle.load(file)
 
 
@@ -22,7 +21,8 @@ class DataPreprocessor(ABC):
         """
 
     def save_preprocessor(self):
-        _TARGET_DIR.mkdir(parents=True, exist_ok=True)
+        target_dir = get_target_dir()
+        target_dir.mkdir(parents=True, exist_ok=True)
 
-        with open(_TARGET_DIR / 'preprocessor.pkl', 'wb') as file:
+        with open(target_dir / 'preprocessor.pkl', 'wb') as file:
             pickle.dump(self, file)
