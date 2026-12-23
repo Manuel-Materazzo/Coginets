@@ -3,10 +3,12 @@ import pickle
 import pandas as pd
 import json
 from abc import ABC, abstractmethod
+from itertools import chain
 from typing import Any
 from pandas import DataFrame
+from sklearn.base import TransformerMixin
 from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
 from src.utils.json_utils import map_column
@@ -32,7 +34,39 @@ def save_data_model(X: DataFrame):
         json.dump(config, f, indent=4)
 
 
+def _set_pandas_output_where_supported(estimator: Any, name: str) -> list[str]:
+    """
+    Like estimator.set_output(transform="pandas"), but skips the transformers without set_output instead of raising.
+    :return: the names of the skipped transformers.
+    """
+    if isinstance(estimator, Pipeline):
+        children = estimator.steps
+    elif isinstance(estimator, (ColumnTransformer, FeatureUnion)):
+        # configures the container only: its own set_output also configures the children, and raises
+        TransformerMixin.set_output(estimator, transform="pandas")
+        if isinstance(estimator, FeatureUnion):
+            children = estimator.transformer_list
+        else:
+            fitted = getattr(estimator, 'transformers_', [])
+            children = [(child_name, child) for child_name, child, _ in chain(estimator.transformers, fitted)]
+            children.append(('remainder', estimator.remainder))
+    else:
+        # 'drop', 'passthrough' and models have nothing to configure
+        if not (hasattr(estimator, 'transform') or hasattr(estimator, 'fit_transform')):
+            return []
+        if not hasattr(estimator, 'set_output'):
+            return [name]
+        estimator.set_output(transform="pandas")
+        return []
+
+    skipped = [skipped_name for child_name, child in children
+               for skipped_name in _set_pandas_output_where_supported(child, child_name)]
+    return list(dict.fromkeys(skipped))
+
+
 class DTPipeline(ABC):
+
+    _warned_no_set_output = False
 
     def __init__(self, X: DataFrame):
         self.categorical_cols = X.select_dtypes(include=['object', 'category', 'string', 'bool']).columns.tolist()
@@ -46,14 +80,35 @@ class DTPipeline(ABC):
                         f"select columns by type: {', '.join(unhandled)}")
 
         self.pipeline = self.build_pipeline()
-        self.pipeline.set_output(transform="pandas")
+        self._set_pandas_output()
+
+    def __setstate__(self, state: dict):
+        """
+        Restores a pickled pipeline and configures its output again: pipelines pickled without the output
+        configuration would otherwise return unnamed columns.
+        """
+        self.__dict__.update(state)
+        self._set_pandas_output()
+
+    def _set_pandas_output(self) -> None:
+        try:
+            self.pipeline.set_output(transform="pandas")
+        except ValueError:
+            skipped = _set_pandas_output_where_supported(self.pipeline, 'pipeline')
+            if not skipped:
+                raise
+            if not self._warned_no_set_output:
+                log.warning(f"Transformers without set_output: {', '.join(skipped)}. Their output is passed on as "
+                            f"it is, so column names may be lost. Define get_feature_names_out on them, or wrap "
+                            f"them with FunctionTransformer(..., feature_names_out=\"one-to-one\")")
+                self._warned_no_set_output = True
 
     @abstractmethod
     def build_pipeline(self) -> Pipeline | ColumnTransformer:
         """
-        Builds the pipeline. Its output is set to pandas, so custom transformers in it need set_output:
-        sklearn provides it to those defining get_feature_names_out; ones that already return
-        DataFrames can define it as a method returning self.
+        Builds the pipeline. Its output is set to pandas. Custom transformers get set_output from sklearn
+        if they define get_feature_names_out; ones that already return DataFrames can define it as a method
+        returning self. The output of transformers without set_output is passed on as it is, with a warning.
         :return:
         """
 

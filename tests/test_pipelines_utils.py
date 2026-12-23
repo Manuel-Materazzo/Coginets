@@ -7,9 +7,12 @@ from contextlib import redirect_stdout
 import numpy as np
 import pandas as pd
 import sklearn
-from sklearn.base import clone
+from sklearn.base import BaseEstimator, TransformerMixin, clone
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 
-from src.pipelines.dt_pipeline import load_pipeline, save_data_model
+from src.pipelines.dt_pipeline import DTPipeline, load_pipeline, save_data_model
 from src.pipelines.empty_dt_pipeline import EmptyDTPipeline
 from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
 from src.utils.paths import get_target_dir
@@ -56,6 +59,82 @@ def mixed_frame() -> pd.DataFrame:
         'date': pd.to_datetime(['2024-01-01'] * 3),
         'delta': pd.to_timedelta([1, 2, 3]),
     })
+
+
+class PlainTransformer(TransformerMixin, BaseEstimator):
+    """Custom transformer without get_feature_names_out, so sklearn gives it no set_output."""
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return np.asarray(X) * 2
+
+
+class PlainStepPipeline(DTPipeline):
+    def build_pipeline(self) -> Pipeline:
+        return Pipeline([('impute', SimpleImputer()), ('double', PlainTransformer())])
+
+
+class NestedPlainStepPipeline(DTPipeline):
+    def build_pipeline(self) -> ColumnTransformer:
+        return ColumnTransformer([('plain', Pipeline([('double', PlainTransformer())]), ['a']),
+                                  ('impute', SimpleImputer(), ['b'])], remainder=PlainTransformer())
+
+
+class TestTransformersWithoutSetOutput(unittest.TestCase):
+
+    def setUp(self):
+        self.X = pd.DataFrame({'a': [1.0, 2.0], 'b': [3.0, np.nan], 'c': [4.0, 5.0]})
+
+    def test_plain_transformer_fits_and_warns_once(self):
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            pipeline = PlainStepPipeline(self.X)
+            fitted = pipeline.fit_transform(self.X)
+            transformed = copy.deepcopy(pipeline).transform(self.X)
+
+        np.testing.assert_array_equal(fitted, [[2, 6, 8], [4, 6, 10]])
+        np.testing.assert_array_equal(transformed, fitted)
+        self.assertEqual(buffer.getvalue().count('without set_output'), 1)
+        for text in ('double', 'get_feature_names_out', 'FunctionTransformer'):
+            self.assertIn(text, buffer.getvalue())
+        self.assertEqual(pipeline.pipeline['impute']._sklearn_output_config, {'transform': 'pandas'})
+
+    def test_nested_plain_transformers(self):
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            pipeline = NestedPlainStepPipeline(self.X)
+            result = pipeline.fit_transform(self.X)
+
+        np.testing.assert_array_equal(result, [[2, 3, 8], [4, 3, 10]])
+        self.assertIn('double, remainder', buffer.getvalue())
+
+
+class TestPicklesWithoutOutputConfig(unittest.TestCase):
+
+    def test_loading_restores_named_pandas_output(self):
+        X = pd.DataFrame({'a': [1.0, np.nan, 3.0], 'b': ['x', 'y', None]})
+        with redirect_stdout(io.StringIO()):
+            pipeline = HousingPricesCompetitionDTPipeline(X)
+            expected = pipeline.fit_transform(X)
+
+        preprocessor = pipeline.pipeline['preprocessor']
+        estimators = [preprocessor] + [step for _, fitted, _ in preprocessor.transformers_
+                                       for step in [fitted] + [s for _, s in getattr(fitted, 'steps', [])]]
+        estimators += [step for _, step, _ in preprocessor.transformers
+                       for step in [step] + [s for _, s in getattr(step, 'steps', [])]]
+        for estimator in estimators:
+            estimator.__dict__.pop('_sklearn_output_config', None)
+
+        with redirect_stdout(io.StringIO()):
+            self.assertNotIsInstance(pipeline.pipeline.transform(X), pd.DataFrame)
+            loaded = pickle.loads(pickle.dumps(pipeline))
+            result = loaded.pipeline.transform(X)
+
+        self.assertIsInstance(result, pd.DataFrame)
+        pd.testing.assert_frame_equal(result, expected)
+        self.assertEqual(list(result.columns), ['num__a', 'cat__b'])
 
 
 class TestColumnTypes(unittest.TestCase):
