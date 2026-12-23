@@ -1,14 +1,16 @@
+from functools import partial
+
 from pandas import DataFrame, Series
+from sklearn.metrics import make_scorer
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
-from sklearn.metrics import cohen_kappa_score, make_scorer
 
-from src.enums.accuracy_metric import AccuracyMetric
-from src.enums.optimization_direction import OptimizationDirection
+from src.enums.optimization_direction import OptimizationDirection, get_metric_direction
 from src.hyperparameter_optimizers.hp_optimizer import HyperparameterOptimizer
 from src.models.model_wrapper import ModelWrapper
 from src.trainers.trainer import Trainer
 from src.utils.logger import log
+from src.utils.metrics import needs_probabilities, score
 
 
 class DefaultGridOptimizer(HyperparameterOptimizer):
@@ -84,20 +86,10 @@ class DefaultGridOptimizer(HyperparameterOptimizer):
         :return:
         """
 
-        match self.trainer.metric:
-            case AccuracyMetric.MAE:
-                scoring = 'neg_mean_absolute_error'
-            case AccuracyMetric.MSE:
-                scoring = 'neg_mean_squared_error'
-            case AccuracyMetric.RMSE:
-                scoring = 'neg_root_mean_squared_error'
-            case AccuracyMetric.AUC:
-                scoring = 'roc_auc_ovr'
-            case AccuracyMetric.QWK:
-                # custom scorer for quadratic weighted kappa
-                scoring = make_scorer(cohen_kappa_score, weights="quadratic")
-            case _:
-                scoring = self.trainer.metric.value.lower()
+        metric = self.trainer.metric
+        minimize = get_metric_direction(metric) == OptimizationDirection.MINIMIZE
+        scoring = make_scorer(partial(score, metric), greater_is_better=not minimize,
+                              response_method='predict_proba' if needs_probabilities(metric) else 'predict')
 
         splits = list(self.trainer.get_kfold_type().split(X, y, self.trainer.get_groups(X)))
         # one combination at a time: the models already use all the cores
@@ -105,7 +97,7 @@ class DefaultGridOptimizer(HyperparameterOptimizer):
         grid_search.fit(X, y)
 
         # sklearn negates error metrics so that greater is always better
-        sign = -1 if str(scoring).startswith('neg_') else 1
+        sign = -1 if minimize else 1
 
         if log_level > 0:
             log.result("Best parameters found", grid_search.best_params_)

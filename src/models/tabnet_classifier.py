@@ -28,6 +28,8 @@ class TabNetClassifierWrapper(TabNetBaseWrapper):
     def _get_eval_metric(self, y: Any, metric: AccuracyMetric | None = None) -> list[str]:
         if metric == AccuracyMetric.Accuracy:
             return ["accuracy"]
+        if metric == AccuracyMetric.LogLoss:
+            return ["logloss"]
         # pytorch-tabnet's AUC only supports binary targets
         return ["logloss"] if is_multiclass(y) else ["auc"]
 

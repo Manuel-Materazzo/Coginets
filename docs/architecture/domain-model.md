@@ -48,11 +48,16 @@ erDiagram
 | MAE (default for regression) | Regression | Lower | Values |
 | MSE | Regression | Lower | Values |
 | RMSE | Regression | Lower | Values |
+| RMSLE (negative predictions count as 0) | Regression | Lower | Values |
+| MAPE | Regression | Lower | Values |
+| R² | Regression | Higher | Values |
 | AUC (default for classification) | Classification | Higher | Probabilities |
+| Log loss | Classification | Lower | Probabilities |
 | Accuracy | Classification | Higher | Labels |
 | QWK (quadratic weighted kappa) | Classification | Higher | Labels |
+| F1 (binary: the larger label is positive; multiclass: macro average) | Classification | Higher | Labels |
 
-A trainer refuses a metric that does not match its objective.
+A trainer refuses a metric that does not match its objective. Labels come from probabilities: the positive class above 0.5 for binary targets, the most probable class for multiclass ones. One module scores every metric, so trainers, ensembles, grid search and early stopping agree.
 
 ## States
 

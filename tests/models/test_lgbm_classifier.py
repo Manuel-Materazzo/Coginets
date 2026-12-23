@@ -18,6 +18,7 @@ class TestLgbmCatboostClassifier(ModelWrapperBase):
         (AccuracyMetric.Accuracy, 3, 'multi_error'),
         (AccuracyMetric.QWK, 2, 'binary_logloss'),
         (AccuracyMetric.QWK, 3, 'multi_logloss'),
+        (AccuracyMetric.LogLoss, 2, 'binary_logloss'),
     )
 
     @classmethod

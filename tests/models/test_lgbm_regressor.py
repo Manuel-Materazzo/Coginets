@@ -15,6 +15,7 @@ class TestLgmbRegresor(ModelWrapperBase):
         (AccuracyMetric.MAE, 2, 'l1'),
         (AccuracyMetric.MSE, 2, 'l2'),
         (AccuracyMetric.RMSE, 2, 'rmse'),
+        (AccuracyMetric.MAPE, 2, 'mape'),
     )
 
     @classmethod

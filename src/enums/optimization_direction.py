@@ -15,6 +15,11 @@ _METRIC_DIRECTIONS = {
     AccuracyMetric.AUC: OptimizationDirection.MAXIMIZE,
     AccuracyMetric.Accuracy: OptimizationDirection.MAXIMIZE,
     AccuracyMetric.QWK: OptimizationDirection.MAXIMIZE,
+    AccuracyMetric.RMSLE: OptimizationDirection.MINIMIZE,
+    AccuracyMetric.MAPE: OptimizationDirection.MINIMIZE,
+    AccuracyMetric.R2: OptimizationDirection.MAXIMIZE,
+    AccuracyMetric.LogLoss: OptimizationDirection.MINIMIZE,
+    AccuracyMetric.F1: OptimizationDirection.MAXIMIZE,
 }
 
 

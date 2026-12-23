@@ -5,14 +5,15 @@ import numpy as np
 from pandas import DataFrame
 from hyperopt import hp
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import accuracy_score, cohen_kappa_score, log_loss, mean_absolute_error, mean_gamma_deviance, \
-    mean_pinball_loss, mean_poisson_deviance, mean_squared_error, roc_auc_score
+from sklearn.metrics import log_loss, mean_absolute_error, mean_gamma_deviance, mean_pinball_loss, \
+    mean_poisson_deviance, mean_squared_error
 
 from src.enums.accuracy_metric import AccuracyMetric
+from src.enums.optimization_direction import OptimizationDirection, get_metric_direction
 from src.models.eval_metric import add_eval_metric, split_eval_metric, with_default_seed
 from src.models.model_wrapper import ModelWrapper
+from src.utils.metrics import needs_probabilities, score
 
-_HIGHER_IS_BETTER = {AccuracyMetric.AUC, AccuracyMetric.Accuracy, AccuracyMetric.QWK}
 
 
 class HGBBaseWrapper(ModelWrapper):
@@ -119,7 +120,7 @@ class HGBBaseWrapper(ModelWrapper):
         Grows one model in warm-started stages until the validation curve stops improving for early_stopping_rounds.
         :return: the validation curve up to the stopping round, and the best number of rounds.
         """
-        higher_is_better = metric in _HIGHER_IS_BETTER
+        higher_is_better = metric is not None and get_metric_direction(metric) == OptimizationDirection.MAXIMIZE
         patience = max(self.early_stopping_rounds, 1)
         max_rounds = self.get_max_rounds(params)
         model = self.get_base_model(0, {**params, 'warm_start': True})
@@ -145,36 +146,26 @@ class HGBBaseWrapper(ModelWrapper):
         Yields the metric (or, without one, the training loss of the model) after each round.
         """
         classification = hasattr(model, 'predict_proba')
-        uses_probabilities = classification and metric in (None, AccuracyMetric.AUC)
+        uses_probabilities = classification and (metric is None or needs_probabilities(metric))
         for predictions in (model.staged_predict_proba(X) if uses_probabilities else model.staged_predict(X)):
-            match metric:
-                case AccuracyMetric.MAE:
-                    yield mean_absolute_error(y, predictions)
-                case AccuracyMetric.MSE:
-                    yield mean_squared_error(y, predictions)
-                case AccuracyMetric.RMSE:
-                    yield float(np.sqrt(mean_squared_error(y, predictions)))
-                case AccuracyMetric.AUC:
-                    positive = predictions if predictions.shape[1] > 2 else predictions[:, 1]
-                    yield roc_auc_score(y, positive, multi_class='ovr')
-                case AccuracyMetric.Accuracy:
-                    yield accuracy_score(y, predictions)
-                case AccuracyMetric.QWK:
-                    yield cohen_kappa_score(y, predictions, weights='quadratic')
-                case None if classification:
-                    yield log_loss(y, predictions, labels=model.classes_)
-                case None:
-                    match model.loss:
-                        case 'absolute_error':
-                            yield mean_absolute_error(y, predictions)
-                        case 'poisson':
-                            yield mean_poisson_deviance(y, predictions)
-                        case 'gamma':
-                            yield mean_gamma_deviance(y, predictions)
-                        case 'quantile':
-                            yield mean_pinball_loss(y, predictions, alpha=model.quantile)
-                        case _:
-                            yield mean_squared_error(y, predictions)
+            if metric is not None:
+                if uses_probabilities and predictions.shape[1] == 2:
+                    predictions = predictions[:, 1]
+                yield score(metric, y, predictions)
+            elif classification:
+                yield log_loss(y, predictions, labels=model.classes_)
+            else:
+                match model.loss:
+                    case 'absolute_error':
+                        yield mean_absolute_error(y, predictions)
+                    case 'poisson':
+                        yield mean_poisson_deviance(y, predictions)
+                    case 'gamma':
+                        yield mean_gamma_deviance(y, predictions)
+                    case 'quantile':
+                        yield mean_pinball_loss(y, predictions, alpha=model.quantile)
+                    case _:
+                        yield mean_squared_error(y, predictions)
 
     def _search_internal_holdout(self, train_X, train_y, params: dict) -> tuple[list[float], int]:
         model = self._get_model_class()(**{

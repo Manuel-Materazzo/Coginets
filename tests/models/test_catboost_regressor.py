@@ -16,6 +16,7 @@ class TestCatboostRegresor(ModelWrapperBase):
         (AccuracyMetric.MAE, 2, 'MAE'),
         (AccuracyMetric.MSE, 2, 'RMSE'),
         (AccuracyMetric.RMSE, 2, 'RMSE'),
+        (AccuracyMetric.R2, 2, 'R2'),
     )
 
     @classmethod

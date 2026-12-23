@@ -18,6 +18,8 @@ class TestXGBClassifier(ModelWrapperBase):
         (AccuracyMetric.Accuracy, 3, 'merror'),
         (AccuracyMetric.QWK, 2, 'logloss'),
         (AccuracyMetric.QWK, 3, 'mlogloss'),
+        (AccuracyMetric.LogLoss, 2, 'logloss'),
+        (AccuracyMetric.LogLoss, 3, 'mlogloss'),
     )
 
     @classmethod

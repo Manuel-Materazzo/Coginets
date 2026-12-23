@@ -1,4 +1,3 @@
-import math
 import pickle
 
 import numpy as np
@@ -6,8 +5,7 @@ import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 from pandas import DataFrame, Series
-from sklearn.metrics import confusion_matrix, mean_absolute_error, mean_squared_error, roc_auc_score, accuracy_score, \
-    cohen_kappa_score
+from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import KFold, StratifiedGroupKFold, StratifiedKFold, GroupKFold
 
 from src.enums.accuracy_metric import AccuracyMetric
@@ -19,6 +17,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from src.utils.logger import log
+from src.utils.metrics import CLASSIFICATION_METRICS, REGRESSION_METRICS, Metric, needs_probabilities, score
 from src.utils.paths import get_target_dir
 
 
@@ -37,10 +36,7 @@ def load_model() -> ModelInferenceWrapper:
 
 class Trainer(ABC):
 
-    _REGRESSION_METRICS = {AccuracyMetric.MAE, AccuracyMetric.MSE, AccuracyMetric.RMSE}
-    _CLASSIFICATION_METRICS = {AccuracyMetric.AUC, AccuracyMetric.Accuracy, AccuracyMetric.QWK}
-
-    def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
+    def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: Metric | None = None,
                  grouping_columns: list[str] | str | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0):
         """
         :param metric: defaults to MAE for regression and AUC for classification.
@@ -55,13 +51,13 @@ class Trainer(ABC):
         objective = model_wrapper.get_objective()
         if metric is None:
             metric = AccuracyMetric.MAE if objective == Objective.REGRESSION else AccuracyMetric.AUC
-        if objective == Objective.REGRESSION and metric not in self._REGRESSION_METRICS:
+        if objective == Objective.REGRESSION and metric not in REGRESSION_METRICS:
             raise ValueError(f"Metric {metric.value} is not compatible with {objective.value} objective")
-        if objective == Objective.CLASSIFICATION and metric not in self._CLASSIFICATION_METRICS:
+        if objective == Objective.CLASSIFICATION and metric not in CLASSIFICATION_METRICS:
             raise ValueError(f"Metric {metric.value} is not compatible with {objective.value} objective")
 
         self.pipeline: DTPipeline = pipeline
-        self.metric: AccuracyMetric = metric
+        self.metric: Metric = metric
         self.model_wrapper = model_wrapper
         if isinstance(grouping_columns, str):
             grouping_columns = [grouping_columns]
@@ -218,7 +214,7 @@ class Trainer(ABC):
         if output_prediction_comparison:
             prediction_comparison = pd.DataFrame({'real_values': val_y, 'predictions': list(predictions)})
             if self.model_wrapper.get_objective() == Objective.CLASSIFICATION:
-                probabilities = predictions if self.metric == AccuracyMetric.AUC \
+                probabilities = predictions if needs_probabilities(self.metric) \
                     else self.model_wrapper.predict_proba(processed_val_X)
                 if np.ndim(probabilities) == 1:
                     prediction_comparison['probabilities'] = probabilities
@@ -281,7 +277,7 @@ class Trainer(ABC):
         plt.show()
 
     def get_predictions(self, X: DataFrame) -> Series:
-        if self.metric == AccuracyMetric.AUC:
+        if needs_probabilities(self.metric):
             return self.model_wrapper.predict_proba(X)
         else:
             return self.model_wrapper.predict(X)
@@ -293,18 +289,4 @@ class Trainer(ABC):
         :param real_values:
         :return:
         """
-        match self.metric:
-            case AccuracyMetric.MAE:
-                return mean_absolute_error(real_values, predictions)
-            case AccuracyMetric.MSE:
-                return mean_squared_error(real_values, predictions)
-            case AccuracyMetric.RMSE:
-                return math.sqrt(mean_squared_error(real_values, predictions))
-            case AccuracyMetric.AUC:
-                return roc_auc_score(real_values, predictions, multi_class='ovr')
-            case AccuracyMetric.Accuracy:
-                return accuracy_score(real_values, predictions)
-            case AccuracyMetric.QWK:
-                return cohen_kappa_score(real_values, predictions, weights='quadratic')
-            case _:
-                raise ValueError(f"Unknown accuracy metric: {self.metric}")
+        return score(self.metric, real_values, predictions)

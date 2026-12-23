@@ -36,7 +36,8 @@ class TabNetRegressorWrapper(TabNetBaseWrapper):
         self._target_scaler = StandardScaler().fit(to_numpy(y).reshape(-1, 1))
 
     def _get_eval_metric(self, y: Any, metric: AccuracyMetric | None = None) -> list[str]:
-        return [metric.value.lower()] if metric is not None else ["rmse"]
+        # the target is standardized, so log-scale metrics can't be watched; R2 stops on the same epoch as RMSE
+        return [{AccuracyMetric.MAE: 'mae', AccuracyMetric.MSE: 'mse'}.get(metric, 'rmse')]
 
     def predict(self, X: Any) -> np.ndarray:
         predictions = self.model.predict(to_numpy(X))

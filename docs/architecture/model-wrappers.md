@@ -37,13 +37,13 @@ The trainer's metric is watched wherever the library has an equivalent. An evalu
 
 | Family | Differences from the trainer's metric |
 |---|---|
-| XGBoost | MSE is watched as RMSE (same stopping round). No QWK: the default is kept. |
-| LightGBM | Multiclass AUC is watched as AUC-mu. No QWK: the default is kept. |
-| CatBoost | MSE is watched as RMSE (same stopping round). Multiclass AUC is watched as AUC-mu. |
+| XGBoost | MSE and R² are watched as RMSE (same stopping round). No QWK or F1: the default is kept. |
+| LightGBM | Multiclass AUC is watched as AUC-mu, R² as RMSE. No QWK, F1 or RMSLE: the default is kept. |
+| CatBoost | MSE is watched as RMSE and RMSLE as MSLE (same stopping round). Multiclass AUC is watched as AUC-mu, multiclass F1 as macro TotalF1. |
 | Histogram gradient boosting | None. A `scoring` of `loss` keeps the training loss; other `scoring` values are rejected. |
-| TabNet | Multiclass AUC is watched as log loss. No QWK: the default is kept (AUC, or log loss for multiclass). |
+| TabNet | Multiclass AUC is watched as log loss. The regressor watches MAE or MSE when asked, otherwise RMSE (its target is standardized, so log-scale metrics can't be watched). No QWK or F1: the default is kept (AUC, or log loss for multiclass). |
 
-Accuracy and QWK judge predicted labels, so their curves move in steps and early stopping on them is noisier than on a probability-based metric.
+Accuracy, QWK and F1 judge predicted labels, so their curves move in steps and early stopping on them is noisier than on a probability-based metric.
 
 The random seed defaults to 0 and a seed in the parameters overrides it, which allows seed averaging. The round count and the early stopping settings are always set by the wrapper. Library multithreading is left on, except where an image build overrides it ([Provisioning](../operations/provisioning.md)).
 

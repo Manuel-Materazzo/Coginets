@@ -6,7 +6,7 @@ from pandas import DataFrame
 from hyperopt import hp
 
 from src.enums.accuracy_metric import AccuracyMetric
-from src.models.eval_metric import add_eval_metric, split_eval_metric, with_default_seed
+from src.models.eval_metric import add_eval_metric, is_multiclass, split_eval_metric, with_default_seed
 from src.models.model_wrapper import ModelWrapper
 
 
@@ -32,12 +32,13 @@ class CatBoostBaseWrapper(ModelWrapper):
         """
         Early stopping watches the metric, unless params already set eval_metric. MSE is watched as RMSE, which stops
         on the same round. Multiclass AUC is watched as AUC-mu, CatBoost's single-valued multiclass AUC. QWK is
-        CatBoost's WKappa (quadratic weights).
+        CatBoost's WKappa (quadratic weights), RMSLE is watched as MSLE (same round), multiclass F1 as macro TotalF1.
         """
         return add_eval_metric(params, metric)
 
     @staticmethod
-    def _eval_metric_name(metric: AccuracyMetric, _y: Any) -> str | None:
+    def _eval_metric_name(metric: AccuracyMetric, y: Any) -> str | None:
+        multiclass = is_multiclass(y)
         return {
             AccuracyMetric.MAE: 'MAE',
             AccuracyMetric.MSE: 'RMSE',
@@ -45,6 +46,11 @@ class CatBoostBaseWrapper(ModelWrapper):
             AccuracyMetric.AUC: 'AUC',
             AccuracyMetric.Accuracy: 'Accuracy',
             AccuracyMetric.QWK: 'WKappa',
+            AccuracyMetric.LogLoss: 'MultiClass' if multiclass else 'Logloss',
+            AccuracyMetric.RMSLE: 'MSLE',
+            AccuracyMetric.MAPE: 'MAPE',
+            AccuracyMetric.R2: 'R2',
+            AccuracyMetric.F1: 'TotalF1:average=Macro' if multiclass else 'F1',
         }.get(metric)
 
     @staticmethod

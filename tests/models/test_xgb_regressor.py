@@ -15,6 +15,8 @@ class TestXGBRegresor(ModelWrapperBase):
         (AccuracyMetric.MAE, 2, 'mae'),
         (AccuracyMetric.MSE, 2, 'rmse'),
         (AccuracyMetric.RMSE, 2, 'rmse'),
+        (AccuracyMetric.MAPE, 2, 'mape'),
+        (AccuracyMetric.R2, 2, 'rmse'),
     )
 
     @classmethod

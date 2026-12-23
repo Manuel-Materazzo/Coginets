@@ -14,6 +14,7 @@ from src.models.model_wrapper import ModelWrapper
 from src.trainers.trainer import Trainer
 from src.utils.data_utils import data_fingerprint
 from src.utils.logger import log
+from src.utils.metrics import to_metric_output
 
 EnsembleMember = TypedDict('EnsembleMember',
                            {'trainer': Trainer, 'params': dict | None, 'optimizer': HyperparameterOptimizer | None})
@@ -232,7 +233,8 @@ class Ensemble(ModelInferenceWrapper):
         """
         Predicts the target for the given input data.
         :param X: data already transformed by the members' pipeline.
-        :return: values for regression; for binary classification labels, or probabilities if the metric is AUC.
+        :return: values for regression; for binary classification labels, or probabilities if the metric judges
+            probabilities (AUC, log loss).
         """
         return self._to_metric_output(self._combine_models(X))
 
@@ -261,9 +263,7 @@ class Ensemble(ModelInferenceWrapper):
         """
         Turns combined probabilities into labels when the metric needs labels; other predictions are unchanged.
         """
-        if self.objective != Objective.CLASSIFICATION or self.accuracy_metric == AccuracyMetric.AUC:
-            return predictions
-        return self.classes[(predictions > 0.5).astype(int)]
+        return to_metric_output(predictions, self.accuracy_metric, self.objective, self.classes)
 
     def _member_column(self, index: int) -> str:
         return f"{self.members[index]['trainer'].get_model_name()}_{index}"

@@ -29,8 +29,8 @@ class XGBBaseWrapper(ModelWrapper):
 
     def with_eval_metric(self, params: dict | None, metric: AccuracyMetric) -> dict:
         """
-        Early stopping watches the metric, unless params already set eval_metric. MSE is watched as RMSE, which stops
-        on the same round. QWK has no XGBoost equivalent: the default metric of the training loss is kept.
+        Early stopping watches the metric, unless params already set eval_metric. MSE and R2 are watched as RMSE, which
+        stops on the same round. QWK and F1 have no XGBoost equivalent: the default metric of the training loss is kept.
         """
         return add_eval_metric(params, metric)
 
@@ -42,6 +42,10 @@ class XGBBaseWrapper(ModelWrapper):
             AccuracyMetric.RMSE: 'rmse',
             AccuracyMetric.AUC: 'auc',
             AccuracyMetric.Accuracy: 'merror' if is_multiclass(y) else 'error',
+            AccuracyMetric.LogLoss: 'mlogloss' if is_multiclass(y) else 'logloss',
+            AccuracyMetric.RMSLE: 'rmsle',
+            AccuracyMetric.MAPE: 'mape',
+            AccuracyMetric.R2: 'rmse',
         }.get(metric)
 
     @staticmethod

@@ -18,6 +18,8 @@ class TestCatboostClassifier(ModelWrapperBase):
         (AccuracyMetric.Accuracy, 3, 'Accuracy'),
         (AccuracyMetric.QWK, 2, 'WKappa'),
         (AccuracyMetric.QWK, 3, 'WKappa'),
+        (AccuracyMetric.LogLoss, 2, 'Logloss'),
+        (AccuracyMetric.F1, 2, 'F1'),
     )
 
     @classmethod

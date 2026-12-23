@@ -31,7 +31,8 @@ class LGBMBaseWrapper(ModelWrapper):
     def with_eval_metric(self, params: dict | None, metric: AccuracyMetric) -> dict:
         """
         Early stopping watches the metric, unless params already set one. Multiclass AUC is watched as AUC-mu, the
-        only multiclass AUC of LightGBM. QWK has no LightGBM equivalent: the default metric of the training loss is kept.
+        only multiclass AUC of LightGBM. R2 is watched as RMSE, which stops on the same round. QWK, F1 and RMSLE have no
+        LightGBM equivalent: the default metric of the training loss is kept.
         """
         return add_eval_metric(params, metric)
 
@@ -44,6 +45,9 @@ class LGBMBaseWrapper(ModelWrapper):
             AccuracyMetric.RMSE: 'rmse',
             AccuracyMetric.AUC: 'auc_mu' if multiclass else 'auc',
             AccuracyMetric.Accuracy: 'multi_error' if multiclass else 'binary_error',
+            AccuracyMetric.LogLoss: 'multi_logloss' if multiclass else 'binary_logloss',
+            AccuracyMetric.MAPE: 'mape',
+            AccuracyMetric.R2: 'rmse',
         }.get(metric)
 
     @staticmethod
