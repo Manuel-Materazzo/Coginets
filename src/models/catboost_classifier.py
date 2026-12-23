@@ -1,3 +1,6 @@
+from typing import Any
+
+import numpy as np
 from catboost import CatBoostClassifier
 
 from src.enums.objective import Objective
@@ -14,7 +17,6 @@ class CatBoostClassifierWrapper(CatBoostBaseWrapper):
 
     def get_starter_params(self) -> dict:
         return {
-            'loss_function': 'Logloss',
             'grow_policy': 'SymmetricTree',
             'bagging_temperature': 0.50,
             'learning_rate': 0.1,
@@ -24,5 +26,9 @@ class CatBoostClassifierWrapper(CatBoostBaseWrapper):
             'thread_count': -1
         }
 
-    def predict_proba(self, X):
-        return self.model.predict_proba(X)[:, 1]
+    def predict(self, X: Any) -> np.ndarray:
+        # CatBoost returns an (n, 1) matrix for multiclass predictions
+        return np.ravel(self.model.predict(X))
+
+    def predict_proba(self, X: Any) -> np.ndarray:
+        return self._positive_class_proba(self.model.predict_proba(X))

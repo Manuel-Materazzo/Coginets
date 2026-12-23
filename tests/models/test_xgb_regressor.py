@@ -8,6 +8,8 @@ from tests.models.model_wrapper_base import ModelWrapperBase
 
 class TestXGBRegresor(ModelWrapperBase):
 
+    contract_v2 = True
+
     @classmethod
     def setUpClass(cls):
         cls.X, cls.y = load_regression_data()
@@ -15,3 +17,6 @@ class TestXGBRegresor(ModelWrapperBase):
         cls.base_model = XGBRegressor
         cls.objective = Objective.REGRESSION
 
+    def _validation_curve(self):
+        metric, values = next(iter(self.model.get_loss()['validation_0'].items()))
+        return values, metric == 'auc'

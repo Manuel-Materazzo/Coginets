@@ -1,3 +1,6 @@
+from typing import Any
+
+import numpy as np
 from xgboost import XGBClassifier
 
 from src.enums.objective import Objective
@@ -14,7 +17,6 @@ class XGBClassifierWrapper(XGBBaseWrapper):
 
     def get_starter_params(self) -> dict:
         return {
-            'objective': 'binary:logistic',
             'eval_metric': 'auc',
             'learning_rate': 0.1,
             'max_depth': 5,
@@ -25,5 +27,5 @@ class XGBClassifierWrapper(XGBBaseWrapper):
             'n_jobs': -1
         }
 
-    def predict_proba(self, X) -> any:
-        return self.model.predict_proba(X)[:, 1]
+    def predict_proba(self, X: Any) -> np.ndarray:
+        return self._positive_class_proba(self.model.predict_proba(X))

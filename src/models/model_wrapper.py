@@ -1,4 +1,8 @@
 from abc import abstractmethod
+from typing import Any
+
+import numpy as np
+from pandas import DataFrame
 
 from src.enums.objective import Objective
 from src.models.model_inference_wrapper import ModelInferenceWrapper
@@ -12,6 +16,36 @@ class ModelWrapper(ModelInferenceWrapper):
     def __init__(self, early_stopping_rounds=10):
         self.model = None
         self.early_stopping_rounds = early_stopping_rounds
+        # rounds requested by the last fit(); None when the last training used early stopping
+        self._fitted_iterations: int | None = None
+
+    def with_learning_rate(self, params: dict, learning_rate: float) -> dict:
+        """
+        Returns a copy of the parameters configured to use the given learning rate.
+        :param params:
+        :param learning_rate:
+        :return:
+        """
+        return {**(params or {}), 'learning_rate': learning_rate}
+
+    @staticmethod
+    def _positive_class_proba(probabilities: np.ndarray) -> np.ndarray:
+        """
+        Reduces an (n, 2) probability matrix to the positive-class column; multiclass matrices are kept whole.
+        """
+        return probabilities if probabilities.shape[1] > 2 else probabilities[:, 1]
+
+    @staticmethod
+    def _importance_frame(importances: Any, features: Any, top: int = 50) -> DataFrame:
+        """
+        Builds the feature importance table: percentages over ALL features, truncated to the most important ones.
+        """
+        importances = np.asarray(importances, dtype=float)
+        total = importances.sum()
+        if total > 0:
+            importances = importances / total * 100
+        ranked = sorted(zip(importances, features), reverse=True)[:top]
+        return DataFrame({'feats': [feat for _, feat in ranked], 'importance': [value for value, _ in ranked]})
 
     @abstractmethod
     def get_objective(self) -> Objective:
@@ -21,7 +55,7 @@ class ModelWrapper(ModelInferenceWrapper):
         """
 
     @abstractmethod
-    def get_base_model(self, iterations, params) -> any:
+    def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
         """
         Trains the model for the given number of iterations.
         :param iterations:
@@ -51,9 +85,10 @@ class ModelWrapper(ModelInferenceWrapper):
         """
 
     @abstractmethod
-    def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params) -> int:
+    def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params) -> None:
         """
-        Trains the model until the loss function stops improving. Returns the number of iterations.
+        Trains the model until the loss function stops improving.
+        The number of rounds to train is then available through get_best_iteration().
         :param params:
         :param train_X:
         :param validation_X:
@@ -92,7 +127,9 @@ class ModelWrapper(ModelInferenceWrapper):
     @abstractmethod
     def get_best_iteration(self) -> int:
         """
-        Gets the best iteration for the validation run.
+        Gets the number of rounds to train (a count, at least 1) according to the most recent training.
+        After early stopping this is the number of rounds up to and including the best one;
+        after fit(X, y, iterations=n) it is exactly n.
         :return:
         """
 

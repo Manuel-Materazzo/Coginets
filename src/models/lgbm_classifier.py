@@ -1,3 +1,6 @@
+from typing import Any
+
+import numpy as np
 from hyperopt import hp
 from lightgbm import LGBMClassifier
 
@@ -20,7 +23,6 @@ class LGBMClassifierWrapper(LGBMBaseWrapper):
             'num_leaves': 64,
             'max_depth': 10,
             'learning_rate': 0.1,
-            'n_estimators': 20000,
             'min_child_samples': 20,
             'reg_alpha': 0.2,
             'reg_lambda': 5,
@@ -29,8 +31,8 @@ class LGBMClassifierWrapper(LGBMBaseWrapper):
             "extra_trees": True,
             "max_bin": 255,
             'subsample': 1.0,
-            'n_jobs': -1,
-            'random_state': 0
+            'subsample_freq': 1,
+            'n_jobs': -1
         }
 
     def get_bayesian_space(self) -> dict:
@@ -44,5 +46,5 @@ class LGBMClassifierWrapper(LGBMBaseWrapper):
             'reg_lambda': hp.uniform('reg_lambda', 0, 1)
         }
 
-    def predict_proba(self, X):
-        return self.model.predict_proba(X)[:, 1]
+    def predict_proba(self, X: Any) -> np.ndarray:
+        return self._positive_class_proba(self.model.predict_proba(X))

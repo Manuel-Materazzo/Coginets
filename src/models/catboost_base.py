@@ -1,5 +1,7 @@
-import pandas as pd
 from abc import abstractmethod
+from typing import Any
+
+import numpy as np
 from pandas import DataFrame
 from hyperopt import hp
 
@@ -15,8 +17,8 @@ class CatBoostBaseWrapper(ModelWrapper):
     def _get_model_class(self):
         """Returns the CatBoost model class (CatBoostRegressor or CatBoostClassifier)."""
 
-    def get_base_model(self, iterations, params):
-        params = params.copy()
+    def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
+        params = dict(params or {})
         params.update({
             'random_state': 0,
             'iterations': iterations,
@@ -68,8 +70,10 @@ class CatBoostBaseWrapper(ModelWrapper):
         )
 
         self.model.fit(X, y, silent=True)
+        self._fitted_iterations = int(iterations)
 
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
+        self._fitted_iterations = None
         params = params or {}
         params = params.copy()
         params.update({
@@ -83,11 +87,14 @@ class CatBoostBaseWrapper(ModelWrapper):
         )
         self.model.fit(train_X, train_y, eval_set=[(validation_X, validation_y)], silent=True)
 
-    def predict(self, X) -> any:
+    def predict(self, X: Any) -> np.ndarray:
         return self.model.predict(X)
 
     def get_best_iteration(self) -> int:
-        return self.model.get_best_iteration()
+        if self._fitted_iterations is not None:
+            return self._fitted_iterations
+        best_index = self.model.get_best_iteration()
+        return self.model.tree_count_ if best_index is None else best_index + 1
 
     def get_loss(self) -> dict[str, dict[str, list[float]]]:
         if self.model is None:
@@ -99,9 +106,4 @@ class CatBoostBaseWrapper(ModelWrapper):
         if self.model is None:
             raise ValueError("No model has been fitted")
 
-        importances = self.model.feature_importances_
-
-        # sort and merge importances and column names into a dataframe
-        feature_importances = sorted(zip(importances, features), reverse=True)
-        sorted_importances, sorted_features = zip(*feature_importances)
-        return pd.DataFrame({'feats': sorted_features[:50], 'importance': sorted_importances[:50]})
+        return self._importance_frame(self.model.feature_importances_, features)

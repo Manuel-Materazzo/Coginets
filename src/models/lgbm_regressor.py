@@ -1,3 +1,4 @@
+import numpy as np
 from hyperopt import hp
 from lightgbm import LGBMRegressor
 
@@ -20,7 +21,6 @@ class LGBMRegressorWrapper(LGBMBaseWrapper):
             'num_leaves': 64,
             'max_depth': 10,
             'learning_rate': 0.1,
-            'n_estimators': 20000,
             'min_child_samples': 20,
             'reg_alpha': 0.2,
             'reg_lambda': 5,
@@ -29,8 +29,8 @@ class LGBMRegressorWrapper(LGBMBaseWrapper):
             "extra_trees": True,
             "max_bin": 255,
             'subsample': 1.0,
-            'n_jobs': -1,
-            'random_state': 0
+            'subsample_freq': 1,
+            'n_jobs': -1
         }
 
     def get_bayesian_space(self) -> dict:
@@ -40,8 +40,8 @@ class LGBMRegressorWrapper(LGBMBaseWrapper):
             "min_child_samples": hp.quniform("min_child_samples", 5, 100, 1),
             "subsample": hp.uniform("subsample", 0.5, 1.0),
             "colsample_bytree": hp.uniform("colsample_bytree", 0.5, 1.0),
-            "reg_alpha": hp.loguniform("reg_alpha", 1e-3, 10.0),
-            "reg_lambda": hp.loguniform("reg_lambda", 1e-3, 10.0),
+            "reg_alpha": hp.loguniform("reg_alpha", np.log(1e-3), np.log(10.0)),
+            "reg_lambda": hp.loguniform("reg_lambda", np.log(1e-3), np.log(10.0)),
         }
 
     def predict_proba(self, X):

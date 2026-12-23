@@ -1,3 +1,4 @@
+import math
 import optuna
 import os
 import platform
@@ -75,7 +76,9 @@ class OptunaOptimizer(HyperparameterOptimizer):
                 case 'loguniform':
                     param_low_arg = space_accessor['obj'].arg['low'].obj
                     param_high_arg = space_accessor['obj'].arg['high'].obj
-                    octuna_space[key] = trial.suggest_float(param_name, param_low_arg, param_high_arg, log=True)
+                    # hyperopt expresses loguniform bounds in log space, optuna in linear space
+                    octuna_space[key] = trial.suggest_float(param_name, math.exp(param_low_arg),
+                                                            math.exp(param_high_arg), log=True)
                 case 'quniform':
                     param_low_arg = space_accessor['obj'].arg['low'].obj
                     param_high_arg = space_accessor['obj'].arg['high'].obj

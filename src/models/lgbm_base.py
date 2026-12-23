@@ -1,5 +1,7 @@
-import pandas as pd
 from abc import abstractmethod
+from typing import Any
+
+import numpy as np
 from pandas import DataFrame
 from hyperopt import hp
 from lightgbm import early_stopping
@@ -16,15 +18,14 @@ class LGBMBaseWrapper(ModelWrapper):
     def _get_model_class(self):
         """Returns the LightGBM model class (LGBMRegressor or LGBMClassifier)."""
 
-    def get_base_model(self, iterations, params):
-        params = params.copy()
+    def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
+        params = dict(params or {})
         params.update({
             'random_state': 0,
             'n_estimators': iterations,
         })
         return self._get_model_class()(
-            verbose=-1,
-            **params
+            **{'verbose': -1, **params}
         )
 
     def get_grid_space(self) -> list[dict]:
@@ -54,12 +55,14 @@ class LGBMBaseWrapper(ModelWrapper):
         })
 
         self.model = self._get_model_class()(
-            **params
+            **{'verbose': -1, **params}
         )
 
         self.model.fit(X, y)
+        self._fitted_iterations = int(iterations)
 
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
+        self._fitted_iterations = None
         params = params or {}
         params = params.copy()
         params.update({
@@ -67,17 +70,19 @@ class LGBMBaseWrapper(ModelWrapper):
             'n_estimators': 2000,
         })
         self.model = self._get_model_class()(
-            **params
+            **{'verbose': -1, **params}
         )
         self.model.fit(train_X, train_y, eval_set=[(validation_X, validation_y)], callbacks=[
-            early_stopping(stopping_rounds=self.early_stopping_rounds),
+            early_stopping(stopping_rounds=self.early_stopping_rounds, verbose=False),
         ])
 
-    def predict(self, X) -> any:
+    def predict(self, X: Any) -> np.ndarray:
         return self.model.predict(X)
 
     def get_best_iteration(self) -> int:
-        return self.model.best_iteration_
+        if self._fitted_iterations is not None:
+            return self._fitted_iterations
+        return self.model.best_iteration_ or self.model.n_estimators_
 
     def get_loss(self) -> dict[str, dict[str, list[float]]]:
         if self.model is None:
@@ -89,9 +94,4 @@ class LGBMBaseWrapper(ModelWrapper):
         if self.model is None:
             raise ValueError("No model has been fitted")
 
-        importances = self.model.feature_importances_
-
-        # sort and merge importances and column names into a dataframe
-        feature_importances = sorted(zip(importances, features), reverse=True)
-        sorted_importances, sorted_features = zip(*feature_importances)
-        return pd.DataFrame({'feats': sorted_features[:50], 'importance': sorted_importances[:50]})
+        return self._importance_frame(self.model.feature_importances_, features)

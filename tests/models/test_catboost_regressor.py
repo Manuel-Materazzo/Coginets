@@ -9,9 +9,14 @@ from tests.models.model_wrapper_base import ModelWrapperBase
 
 class TestCatboostRegresor(ModelWrapperBase):
 
+    contract_v2 = True
+
     @classmethod
     def setUpClass(cls):
         cls.X, cls.y = load_regression_data()
         cls.model = CatBoostRegressorWrapper(early_stopping_rounds=1)
         cls.base_model = CatBoostRegressor
         cls.objective = Objective.REGRESSION
+
+    def _validation_curve(self):
+        return next(iter(self.model.get_loss()['validation'].values())), False
