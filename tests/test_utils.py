@@ -38,8 +38,16 @@ class TestJsonUtils(unittest.TestCase):
     def test_map_string_dtype(self):
         self.assertEqual(map_dtype(pd.Series(['a', 'b']).dtype), 'str')
 
+    def test_map_bool_dtype(self):
+        self.assertEqual(map_dtype(pd.Series([True, False]).dtype), 'bool')
+        self.assertEqual(map_dtype(pd.Series([True, None], dtype='boolean').dtype), 'bool')
+
+    def test_map_datetime_dtype(self):
+        self.assertEqual(map_dtype(pd.to_datetime(pd.Series(['2024-01-01'])).dtype), 'datetime')
+        self.assertEqual(map_dtype(pd.to_datetime(pd.Series(['2024-01-01']), utc=True).dtype), 'datetime')
+
     def test_map_unknown_dtype(self):
-        self.assertEqual(map_dtype(pd.Series([True, False]).dtype), 'str')
+        self.assertEqual(map_dtype(pd.to_timedelta(pd.Series([1, 2])).dtype), 'str')
 
 
 class TestDataUtils(unittest.TestCase):

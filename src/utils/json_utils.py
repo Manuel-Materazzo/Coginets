@@ -7,11 +7,13 @@ def map_dtype(dtype):
     :param dtype:
     :return:
     """
-    if pd.api.types.is_integer_dtype(dtype):
+    if pd.api.types.is_bool_dtype(dtype):
+        return 'bool'
+    elif pd.api.types.is_datetime64_any_dtype(dtype):
+        return 'datetime'
+    elif pd.api.types.is_integer_dtype(dtype):
         return 'int'
     elif pd.api.types.is_float_dtype(dtype):
         return 'float'
-    elif pd.api.types.is_string_dtype(dtype):
-        return 'str'
     else:
         return 'str'

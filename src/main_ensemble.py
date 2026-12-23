@@ -16,6 +16,7 @@ from src.hyperparameter_optimizers.optuna_optimizer import OptunaOptimizer
 from src.trainers.trainer import save_model
 from src.utils.data_utils import load_data
 from src.utils.logger import log
+from src.utils.manifest import save_manifest
 
 log.header("Ensemble Training")
 
@@ -86,3 +87,6 @@ with log.group("Saving Artifacts"):
 
     save_model(ensemble)
     log.success("Model saved")
+
+    save_manifest()
+    log.success("Manifest saved")
