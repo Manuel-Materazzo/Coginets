@@ -4,6 +4,7 @@ from typing import Any
 import numpy as np
 from pandas import DataFrame
 
+from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.models.model_inference_wrapper import ModelInferenceWrapper
 
@@ -27,6 +28,13 @@ class ModelWrapper(ModelInferenceWrapper):
         :return:
         """
         return {**(params or {}), 'learning_rate': learning_rate}
+
+    def with_eval_metric(self, params: dict | None, metric: AccuracyMetric) -> dict:
+        """
+        Returns a copy of the parameters configured so that early stopping watches the given metric.
+        The default changes nothing.
+        """
+        return dict(params or {})
 
     @staticmethod
     def _positive_class_proba(probabilities: np.ndarray) -> np.ndarray:

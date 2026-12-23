@@ -41,11 +41,16 @@ class Trainer(ABC):
     _CLASSIFICATION_METRICS = {AccuracyMetric.AUC, AccuracyMetric.Accuracy, AccuracyMetric.QWK}
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
-                 grouping_columns: list[str] | str | None = None, n_splits: int = 5):
+                 grouping_columns: list[str] | str | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0):
         """
         :param metric: defaults to MAE for regression and AUC for classification.
         :param grouping_columns: rows sharing the same values in these columns are never split between
             training and validation. The columns are still passed to the pipeline.
+        :param n_splits: number of folds. Ignored when cv is given.
+        :param cv: splitter to use instead of the default folds: any object with split(X, y, groups), such as
+            an sklearn splitter. The groups are those of the grouping columns (None without them), and are only
+            honored if the splitter honors them.
+        :param seed: seed of the default shuffled splits. Ignored when cv is given.
         """
         objective = model_wrapper.get_objective()
         if metric is None:
@@ -61,8 +66,22 @@ class Trainer(ABC):
         if isinstance(grouping_columns, str):
             grouping_columns = [grouping_columns]
         self.grouping_columns = grouping_columns or None
-        self.n_splits = n_splits
+        if cv is not None and (isinstance(cv, str) or not callable(getattr(cv, 'split', None))):
+            raise TypeError(f"cv must have a split(X, y, groups) method, got {type(cv).__name__}")
+        self.cv = cv
+        self.seed = seed
+        self.n_splits = n_splits if cv is None else self._count_folds(cv)
         self.evals: list = []
+
+    @staticmethod
+    def _count_folds(cv: Any) -> int | None:
+        """
+        Number of folds of a splitter, or None when it can't tell without the data.
+        """
+        try:
+            return cv.get_n_splits()
+        except (AttributeError, TypeError, ValueError):
+            return None
 
     def get_pipeline(self) -> DTPipeline:
         """
@@ -88,19 +107,22 @@ class Trainer(ABC):
 
     def get_kfold_type(self) -> Any:
         """
-        Gets the type of kfold used for training based on model parameters.
+        Gets the splitter used for validation: cv when given, otherwise a kfold chosen by objective and grouping.
         :return:
         """
+        if self.cv is not None:
+            return self.cv
+
         if self.model_wrapper.get_objective() == Objective.REGRESSION:
             if self.grouping_columns is not None:
                 return GroupKFold(n_splits=self.n_splits)
             else:
-                return KFold(n_splits=self.n_splits, random_state=0, shuffle=True)
+                return KFold(n_splits=self.n_splits, random_state=self.seed, shuffle=True)
         elif self.model_wrapper.get_objective() == Objective.CLASSIFICATION:
             if self.grouping_columns is not None:
-                return StratifiedGroupKFold(n_splits=self.n_splits, random_state=0, shuffle=True)
+                return StratifiedGroupKFold(n_splits=self.n_splits, random_state=self.seed, shuffle=True)
             else:
-                return StratifiedKFold(n_splits=self.n_splits, random_state=0, shuffle=True)
+                return StratifiedKFold(n_splits=self.n_splits, random_state=self.seed, shuffle=True)
         else:
             raise ValueError(f"Unsupported objective: {self.model_wrapper.get_objective()}")
 
@@ -159,8 +181,8 @@ class Trainer(ABC):
         :param iterations:
         :return: Tuple of (trained model wrapper, processed validation data or None).
         """
-        params = params or {}
-        processed_train_X = self.pipeline.fit_transform(train_X)
+        params = self.model_wrapper.with_eval_metric(params, self.metric)
+        processed_train_X = self.pipeline.fit_transform(train_X, train_y)
         processed_val_X = None
 
         # if we have validation sets, train with early stopping rounds

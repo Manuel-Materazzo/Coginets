@@ -5,7 +5,7 @@ import json
 from abc import ABC, abstractmethod
 from itertools import chain
 from typing import Any
-from pandas import DataFrame
+from pandas import DataFrame, Series
 from sklearn.base import TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import FeatureUnion, Pipeline
@@ -112,13 +112,14 @@ class DTPipeline(ABC):
         :return:
         """
 
-    def fit_transform(self, dataframe: DataFrame) -> DataFrame:
+    def fit_transform(self, dataframe: DataFrame, y: Series | None = None) -> DataFrame:
         """
         Wrapping function to fit and transform the dataframe.
         :param dataframe:
+        :param y: target of the same rows, for supervised transformers such as TargetEncoder.
         :return:
         """
-        imputed_dataframe = pd.DataFrame(self.pipeline.fit_transform(dataframe))
+        imputed_dataframe = pd.DataFrame(self.pipeline.fit_transform(dataframe, y))
         return imputed_dataframe
 
     def transform(self, dataframe: DataFrame) -> DataFrame:

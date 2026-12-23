@@ -1,3 +1,5 @@
+from typing import Any
+
 from pandas import DataFrame, Series
 
 from src.enums.accuracy_metric import AccuracyMetric
@@ -14,8 +16,9 @@ class CachedAccurateCrossTrainer(AccurateCrossTrainer):
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, X: DataFrame, y: Series,
                  metric: AccuracyMetric | None = None, grouping_columns: list[str] | None = None,
-                 n_splits: int = 5):
-        super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits)
+                 n_splits: int = 5, cv: Any = None, seed: int = 0):
+        super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits,
+                         cv=cv, seed=seed)
         # copies, so that later in-place preprocessing of the caller's data can be detected
         self.X = X.copy()
         self.y = y.copy()

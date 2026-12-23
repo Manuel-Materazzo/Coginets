@@ -1,5 +1,6 @@
 import copy
 from collections.abc import Iterable
+from typing import Any
 
 from pandas import DataFrame, Series
 
@@ -12,8 +13,9 @@ from src.trainers.trainer import Trainer
 class AccurateCrossTrainer(Trainer):
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
-                 grouping_columns: list[str] | None = None, n_splits: int = 5):
-        super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits)
+                 grouping_columns: list[str] | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0):
+        super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits,
+                         cv=cv, seed=seed)
 
     def _get_splits(self, X: DataFrame, y: Series) -> Iterable[tuple[DataFrame, DataFrame, Series, Series]]:
         """
@@ -25,9 +27,10 @@ class AccurateCrossTrainer(Trainer):
     def validate_model(self, X: DataFrame, y: Series, log_level=2, iterations=None, params=None,
                        output_prediction_comparison=False) -> tuple[float, int, DataFrame]:
         """
-        Trains one model per fold (n_splits, 5 by default) by cross-validation.
+        Trains one model per fold (those of cv, or n_splits, 5 by default) by cross-validation.
         Data is split into folds, each model is trained on all folds but one and validated on the remaining one.
-        The validation fold is always different, so we are basically training and validating over the entire dataset.
+        The validation fold is always different, so with the default folds we are basically training and validating
+        over the entire dataset. A custom cv may leave rows that are never validated.
         Accuracy score and optimal iterations of each model are then meaned to get overall values.
         If no rounds are provided, the models are trained using early stopping and will return the optimal number of
         boosting rounds alongside the Accuracy.
@@ -52,10 +55,13 @@ class AccurateCrossTrainer(Trainer):
         original_pipeline = self.pipeline
 
         try:
-            for fold, split in enumerate(self._get_splits(X, y)):
+            splits = iter(self._get_splits(X, y))
+            split = next(splits, None)
+            while split is not None:
+                # looking ahead finds the last fold whatever the splitter
+                next_split = next(splits, None)
                 # a fresh copy per fold prevents data leakage across folds
-                is_last_fold = fold == self.n_splits - 1
-                self.pipeline = original_pipeline if is_last_fold else copy.deepcopy(original_pipeline)
+                self.pipeline = original_pipeline if next_split is None else copy.deepcopy(original_pipeline)
 
                 best_iteration, accuracy, prediction_comparison = self._train_and_score(
                     *split, iterations=iterations, params=params,
@@ -66,6 +72,7 @@ class AccurateCrossTrainer(Trainer):
 
                 best_rounds.append(best_iteration)
                 cv_scores.append(accuracy)
+                split = next_split
         finally:
             self.pipeline = original_pipeline
 
