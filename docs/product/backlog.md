@@ -9,8 +9,8 @@ State as of 2026-12-23. Nothing here is implemented. The repository holds no com
 | The API can only return numbers. | A classifier trained on text labels cannot be served. A single classifier returns labels, not probabilities, even when it was tuned on AUC. |
 | The Optuna parameter-importance helper builds its chart and discards it. | Nothing is displayed. |
 | Ensemble members tuned by an optimizer are tuned on the same folds that produce their out-of-fold predictions; there is no nested cross-validation. | The cross-fitted ensemble score is optimistic for tuned members. |
-| Ensembles need every row validated exactly once. | A time-series split, which never validates the earliest rows, cannot be used in an ensemble. |
-| With the pinned scikit-learn version, shuffled stratified group K-fold weakens stratification; group K-fold (grouped regression) doesn't shuffle. | Grouped classification folds can have quite different class shares; the trainer seed doesn't change grouped regression folds. |
+| Ensembles need every row validated exactly once (or once per repeat). | A time-series split, which never validates the earliest rows, cannot be used in an ensemble. |
+| With the pinned scikit-learn version, shuffled stratified group K-fold weakens stratification. | Grouped classification folds can have quite different class shares. |
 | No log-scale metric (such as RMSLE) among the trainer metrics. | A target transform trains on the log scale, but trainers and optimizers can only score on the original scale, so a log-scale competition metric can't be reported directly. |
 | The default grid optimizer keeps the round count fixed within a step, and the default training script uses it. | Its capacity steps (such as tree depth) stay biased; the custom grid stops early for every combination. |
 | Early-stopping patience is a fixed round count (100 by default), whatever the learning rate. | At very low learning rates even 100 rounds may cover little progress; the round cap does scale with the rate. |

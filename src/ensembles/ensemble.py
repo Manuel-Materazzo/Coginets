@@ -1,4 +1,5 @@
 import copy
+from collections import Counter
 from typing import TypedDict
 
 import numpy as np
@@ -115,7 +116,7 @@ class Ensemble(ModelInferenceWrapper):
     def _get_validation_folds(self, X: DataFrame, y: Series) -> list[Index]:
         """
         Returns the row labels of every validation fold, after checking that all members use the same ones
-        and that they cover every row exactly once.
+        and that they validate every row the same number of times (once, or once per repeat).
         """
         reference: list[Index] = []
         for i, member in enumerate(self.members):
@@ -124,14 +125,14 @@ class Ensemble(ModelInferenceWrapper):
             if not hasattr(trainer, '_get_splits'):
                 raise ValueError(f"{name} has no validation folds: ensembles need cross-validation trainers")
             folds = [val_y.index for _, _, _, val_y in trainer._get_splits(X, y)]
-            rows = [row for fold in folds for row in fold]
-            if len(rows) != len(y) or set(rows) != set(y.index):
-                raise ValueError(f"The validation folds of member {i} ({name}) don't cover every row exactly once: "
-                                 "ensembles need such cross-validation trainers, and cached trainers need "
-                                 "the data they were created with")
+            counts = Counter(row for fold in folds for row in fold)
+            if set(counts) != set(y.index) or len(set(counts.values())) != 1:
+                raise ValueError(f"The validation folds of member {i} ({name}) don't cover every row exactly once "
+                                 "(or once per repeat): ensembles need such cross-validation trainers, and cached "
+                                 "trainers need the data they were created with")
             if i == 0:
                 reference = folds
-            elif {frozenset(fold) for fold in folds} != {frozenset(fold) for fold in reference}:
+            elif Counter(map(frozenset, folds)) != Counter(map(frozenset, reference)):
                 raise ValueError(f"Member {i} ({name}) doesn't use the same validation folds as member 0: "
                                  "give all members the same splits (number of folds, grouping columns, "
                                  "splitter and seed)")

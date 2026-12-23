@@ -15,16 +15,18 @@ class AccurateCrossTrainer(Trainer):
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
                  grouping_columns: list[str] | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0,
-                 seeds: list[int] | None = None):
+                 seeds: list[int] | None = None, n_repeats: int = 1):
         super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits,
-                         cv=cv, seed=seed, seeds=seeds)
+                         cv=cv, seed=seed, seeds=seeds, n_repeats=n_repeats)
 
     def _get_splits(self, X: DataFrame, y: Series) -> Iterable[tuple[DataFrame, DataFrame, Series, Series]]:
         """
-        Yields (train_X, val_X, train_y, val_y) for each fold.
+        Yields (train_X, val_X, train_y, val_y) for each fold, repeat after repeat.
         """
-        for train_index, val_index in self.get_kfold_type().split(X, y, self.get_groups(X)):
-            yield X.iloc[train_index], X.iloc[val_index], y.iloc[train_index], y.iloc[val_index]
+        groups = self.get_groups(X)
+        for repeat in range(self.n_repeats):
+            for train_index, val_index in self.get_kfold_type(self.seed + repeat).split(X, y, groups):
+                yield X.iloc[train_index], X.iloc[val_index], y.iloc[train_index], y.iloc[val_index]
 
     def validate_model(self, X: DataFrame, y: Series, log_level=2, iterations=None, params=None,
                        output_prediction_comparison=False,
@@ -52,6 +54,8 @@ class AccurateCrossTrainer(Trainer):
         :param params:
         :return:
         """
+        if self.n_repeats > 1 and not y.index.is_unique:
+            raise ValueError("The index of y must be unique to average the repeats' predictions per row")
         self.evals = []
         oof_comparisons_dataframes = []
         cv_scores = []

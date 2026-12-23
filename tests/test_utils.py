@@ -14,6 +14,7 @@ from src.utils import data_utils, text_transformation_utils
 from src.utils.json_utils import map_column, map_dtype
 from src.utils.data_utils import load_data, load_train_test
 from src.utils.logger import Logger
+from src.utils.split_utils import ShuffledGroupKFold
 from src.utils.text_transformation_utils import calculate_ari_score, calculate_clri_score, calculate_eflaw_score, \
     clean_text
 from src.utils.time_transformation_utils import generate_daily_features, generate_yearly_features
@@ -279,3 +280,27 @@ class TestTimeTransformationUtils(unittest.TestCase):
         self.assertIn('seconds', result.columns)
         self.assertIn('seconds_sin', result.columns)
         self.assertIn('seconds_cos', result.columns)
+
+
+class TestShuffledGroupKFold(unittest.TestCase):
+
+    def test_shuffled_group_kfold(self):
+        rng = np.random.default_rng(0)
+        groups = rng.integers(0, 40, size=300)
+        X = np.zeros((300, 1))
+        largest = np.bincount(groups).max()
+
+        splits = {seed: list(ShuffledGroupKFold(n_splits=5, random_state=seed).split(X, groups=groups))
+                  for seed in (0, 1)}
+
+        for train, val in splits[0]:
+            self.assertEqual(len(set(groups[train]) & set(groups[val])), 0)
+        sizes = [len(val) for _, val in splits[0]]
+        self.assertLessEqual(max(sizes) - min(sizes), largest)
+        self.assertEqual(sorted(np.concatenate([val for _, val in splits[0]])), list(range(300)))
+        self.assertNotEqual({frozenset(val) for _, val in splits[0]}, {frozenset(val) for _, val in splits[1]})
+        self.assertEqual(ShuffledGroupKFold(n_splits=5).get_n_splits(), 5)
+
+    def test_shuffled_group_kfold_needs_groups(self):
+        with self.assertRaises(ValueError):
+            list(ShuffledGroupKFold().split(np.zeros((10, 1))))

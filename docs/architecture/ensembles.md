@@ -34,7 +34,7 @@ The weight search can optionally run in parallel, with the same trade-off as in 
 ## Rules
 
 - All members share one objective. Each may have a pipeline of its own.
-- All members use the same validation folds (the same sets of rows), which cover every row exactly once. This is checked before any tuning or training.
+- All members use the same validation folds (the same sets of rows), which cover every row exactly once, or once per repeat when members repeat their folds. This is checked before any tuning or training.
 - The ensemble uses the first member's metric and warns if others differ.
 - The target must have a unique row index.
 - Every row needs an out-of-fold prediction, so members must use cross-validation trainers.

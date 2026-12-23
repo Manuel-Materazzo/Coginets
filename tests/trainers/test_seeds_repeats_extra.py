@@ -1,7 +1,10 @@
 import unittest
 
 import numpy as np
+import pandas as pd
+from sklearn.model_selection import KFold
 
+from src.ensembles.weighted_ensemble import WeightedEnsemble
 from src.enums.accuracy_metric import AccuracyMetric
 from src.models.catboost_regressor import CatBoostRegressorWrapper
 from src.models.hgb_regressor import HGBRegressorWrapper
@@ -11,6 +14,7 @@ from src.models.tabnet_regressor import TabNetRegressorWrapper
 from src.models.transformed_target_wrapper import TransformedTargetWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
 from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
+from src.utils.split_utils import ShuffledGroupKFold
 from tests.ensembles.test_ensemble_behaviour import NumericPipeline, make_data
 
 PARAMS = {'learning_rate': 0.3, 'max_depth': 3, 'subsample': 0.5}
@@ -80,3 +84,97 @@ class TestSeeds(unittest.TestCase):
         comparisons = comparisons.reindex(y.index)
         np.testing.assert_allclose(comparisons['probabilities'], mean, rtol=1e-6)
         np.testing.assert_array_equal(comparisons['predictions'].to_numpy(), np.where(mean > 0.5, 7, 3))
+
+
+class TestRepeats(unittest.TestCase):
+
+    def test_grouped_regression_seed_changes_folds(self):
+        X, y = make_data()
+        X['group'] = np.arange(len(X)) % 12
+
+        def folds(seed):
+            trainer = AccurateCrossTrainer(NumericPipeline(X), XGBRegressorWrapper(), grouping_columns=['group'],
+                                           n_splits=3, seed=seed)
+            return {frozenset(val_y.index) for _, _, _, val_y in trainer._get_splits(X, y)}
+
+        self.assertIsInstance(AccurateCrossTrainer(NumericPipeline(X), XGBRegressorWrapper(),
+                                                   grouping_columns=['group']).get_kfold_type(), ShuffledGroupKFold)
+        self.assertNotEqual(folds(0), folds(1))
+        self.assertEqual(folds(0), folds(0))
+
+    def test_repeats_average_oof(self):
+        X, y = make_data()
+        trainer = xgb_trainer(X, n_repeats=2)
+
+        score, _, comparisons = trainer.validate_model(X, y, log_level=0, params=PARAMS,
+                                                       output_prediction_comparison=True)
+
+        self.assertTrue(comparisons.index.is_unique)
+        self.assertEqual(sorted(comparisons.index), sorted(y.index))
+        self.assertEqual(len(trainer.last_fold_scores), 6)
+        self.assertAlmostEqual(score, np.mean(trainer.last_fold_scores))
+        self.assertTrue(set(comparisons['fold']) <= {0, 1, 2})
+
+    def test_repeats_average_each_row(self):
+        X, y = make_data()
+        captured = []
+        trainer = xgb_trainer(X, n_repeats=2)
+        original = trainer._train_and_score
+
+        def capture(*args, **kwargs):
+            result = original(*args, **kwargs)
+            captured.append(result[2])
+            return result
+
+        trainer._train_and_score = capture
+        _, _, comparisons = trainer.validate_model(X, y, log_level=0, params=PARAMS,
+                                                   output_prediction_comparison=True)
+
+        per_row = pd.concat(captured).groupby(level=0)['predictions'].mean()
+        np.testing.assert_allclose(comparisons['predictions'].sort_index(), per_row.sort_index())
+
+    def test_repeat_folds_use_the_next_seeds(self):
+        X, y = make_data()
+
+        repeated = [frozenset(val_y.index) for _, _, _, val_y in xgb_trainer(X, n_repeats=2)._get_splits(X, y)]
+        second = [frozenset(val_y.index) for _, _, _, val_y in xgb_trainer(X, seed=1)._get_splits(X, y)]
+
+        self.assertEqual(repeated[3:], second)
+
+    def test_repeats_with_cv_raise(self):
+        X, _ = make_data()
+        with self.assertRaises(ValueError):
+            AccurateCrossTrainer(NumericPipeline(X), XGBRegressorWrapper(), cv=KFold(3), n_repeats=2)
+
+    def test_final_model_has_all_repeat_folds(self):
+        X, y = make_data()
+
+        final = xgb_trainer(X, n_repeats=2).final_model(X, y, params=PARAMS)
+
+        self.assertEqual(len(final.folds), 6)
+
+    def test_binary_repeats_recompute_labels(self):
+        X, y = make_data(classes=2)
+        trainer = AccurateCrossTrainer(NumericPipeline(X), LGBMClassifierWrapper(early_stopping_rounds=3),
+                                       metric=AccuracyMetric.Accuracy, n_splits=3, n_repeats=2)
+
+        _, _, comparisons = trainer.validate_model(X, y, log_level=0, params={'learning_rate': 0.3},
+                                                   output_prediction_comparison=True)
+
+        np.testing.assert_array_equal(comparisons['predictions'].to_numpy(),
+                                      (comparisons['probabilities'] > 0.5).astype(int).to_numpy())
+
+    def test_ensemble_accepts_repeated_members(self):
+        X, y = make_data()
+        pipeline = NumericPipeline(X)
+        members = [{'trainer': AccurateCrossTrainer(pipeline, XGBRegressorWrapper(early_stopping_rounds=3), n_splits=3,
+                                                    n_repeats=2),
+                    'params': {**PARAMS, 'max_depth': depth}, 'optimizer': None} for depth in (1, 3)]
+        ensemble = WeightedEnsemble(members)
+        ensemble.trials = 10
+
+        ensemble.validate_models_and_show_leaderboard(X, y)
+        model = ensemble.train(X, y)
+
+        self.assertEqual(len(model.members[0].folds), 6)
+        self.assertEqual(model.predict(X).shape, (len(X),))

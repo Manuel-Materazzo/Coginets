@@ -18,14 +18,18 @@ Default fold choice:
 
 | Objective | Without grouping columns | With grouping columns |
 |---|---|---|
-| Regression | Shuffled K-fold | Group K-fold |
+| Regression | Shuffled K-fold | Shuffled group K-fold |
 | Classification | Stratified K-fold | Stratified group K-fold |
 
 Grouping keeps rows that share the same values from appearing on both sides of a split. The grouping columns are still model features: the folds show how the model does on unseen groups, but the final model can still learn from the group values. If the test set has only new groups, leave those columns out in the pipeline.
 
-Every trainer takes a **seed** (0 by default) for the shuffled splits and the holdout. Another seed gives fresh folds, to check a result or to average over several runs. Group K-fold (grouped regression) doesn't shuffle, so the seed doesn't change its folds (the simple trainer's grouped holdout does follow it). With the pinned scikit-learn version, shuffling stratified group K-fold weakens its stratification (folds can have quite different class shares) and doesn't reorder groups with identical class counts; groups are still never split.
+Shuffled group K-fold (grouped regression) shuffles the groups with the seed, then gives each to the fold with the fewest rows so far: fold sizes differ by at most the largest group.
+
+Every trainer takes a **seed** (0 by default) for the shuffled splits and the holdout. Another seed gives fresh folds, to check a result or to average over several runs. With the pinned scikit-learn version, shuffling stratified group K-fold weakens its stratification (folds can have quite different class shares) and doesn't reorder groups with identical class counts; groups are still never split.
 
 Every trainer also takes a **custom splitter** (any scikit-learn splitter, for example a time-series split), which replaces the default choice in validation and tuning; the seed and the fold count are then ignored. It receives the groups of the grouping columns, and only a group-aware splitter honors them. A shuffling splitter needs its own fixed seed, or every validation uses different folds. A splitter that never validates some rows (a time-series split) gives out-of-fold predictions for the others only, which ensembles don't accept. The simple trainer uses the first split, which in a time-series split is the one with the least training data.
+
+Cross-validation trainers can **repeat** the default folds: repeat r shuffles with seed + r, so the folds differ between repeats. Every row then gets one out-of-fold prediction per repeat; they are averaged per row (probabilities before they become labels), and the row keeps its first repeat's fold number. The score and round count are means over all folds of all repeats, and each fold's score is kept. The final fold-average model averages the fold models of every repeat. Repeats need the default folds (not a custom splitter) and a unique row index.
 
 For time series without a suitable splitter, a helper cuts each series into contiguous blocks of rows, to use as a grouping column. It keeps neighbouring rows together, but it doesn't validate on the future, and the block column must be left out of the features.
 
