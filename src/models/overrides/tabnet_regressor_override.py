@@ -40,7 +40,9 @@ class TabNetRegressorOverride(TabNetRegressor):
         Same as TabNetRegressor.fit, but also accepts pandas DataFrames/Series.
         """
         kwargs.setdefault('max_epochs', self.max_epochs)
-        kwargs.setdefault('drop_last', self.drop_last)
+        # batch normalization can't train on a last batch of a single row (1024 is pytorch-tabnet's batch size)
+        single_row_batch = len(X_train) % kwargs.get('batch_size', 1024) == 1
+        kwargs['drop_last'] = kwargs.get('drop_last', self.drop_last) or single_row_batch
         if eval_set is not None:
             eval_set = [(to_numpy(X), _to_column(y)) for X, y in eval_set]
 

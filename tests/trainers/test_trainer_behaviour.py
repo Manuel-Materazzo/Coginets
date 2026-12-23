@@ -48,6 +48,18 @@ def make_trainer(trainer_class: type, X: DataFrame, y: Series, model=None, **kwa
 ALL_TRAINERS = [SimpleTrainer, AccurateCrossTrainer, CachedAccurateCrossTrainer]
 
 
+class TestGroupingColumnName(unittest.TestCase):
+
+    def test_a_single_name_is_one_column(self):
+        X, y = make_data()
+        X['id'] = np.arange(len(X)) // 4
+
+        trainer = make_trainer(SimpleTrainer, X, y, grouping_columns='id')
+
+        self.assertEqual(['id'], trainer.grouping_columns)
+        np.testing.assert_array_equal(X['id'].to_numpy(), trainer.get_groups(X))
+
+
 class TestTrainerBehaviour(unittest.TestCase):
 
     @classmethod

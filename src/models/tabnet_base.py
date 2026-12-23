@@ -105,13 +105,15 @@ class TabNetBaseWrapper(ModelWrapper):
                     eval_metric=self._get_eval_metric(train_y))
 
     def _train(self, X: Any, y: Any, **fit_args: Any) -> None:
+        batch_size = 1024
         self.model.fit(
             X_train=to_numpy(X),
             y_train=self._prepare_target(y),
             patience=self.early_stopping_rounds,
-            batch_size=1024,
+            batch_size=batch_size,
             virtual_batch_size=128,
-            drop_last=False,
+            # batch normalization can't train on a last batch of a single row
+            drop_last=len(X) % batch_size == 1,
             **fit_args
         )
 
@@ -121,6 +123,9 @@ class TabNetBaseWrapper(ModelWrapper):
     def get_best_iteration(self) -> int:
         if self._fitted_iterations is not None:
             return self._fitted_iterations
+        # without early stopping (early_stopping_rounds=0) there is no best epoch: the last weights are kept
+        if not hasattr(self.model, 'best_epoch'):
+            return len(self.model.history.history['loss'])
         return self.model.best_epoch + 1
 
     def get_loss(self) -> dict[str, dict[str, list[float]]]:

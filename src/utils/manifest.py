@@ -14,7 +14,7 @@ from src.utils.paths import get_target_dir
 
 MANIFEST_FILE = 'manifest.json'
 ARTIFACT_FILES = ('model.pkl', 'preprocessor.pkl', 'pipeline.pkl', 'data-model.json')
-_LIBRARIES = ('pandas', 'numpy', 'scikit-learn', 'xgboost', 'lightgbm', 'catboost')
+_LIBRARIES = ('pandas', 'numpy', 'scikit-learn', 'xgboost', 'lightgbm', 'catboost', 'torch', 'pytorch-tabnet')
 
 _logger = logging.getLogger(__name__)
 

@@ -34,6 +34,25 @@ class TabNetWrapperTests:
         with self.assertRaises(ValueError):
             self.model.get_loss()
 
+    def test_last_batch_of_a_single_row(self):
+        X, y = self._synthetic_data()
+        rows = np.arange(1025) % len(X)
+        X, y = X.iloc[rows], y.iloc[rows]
+
+        self.model.fit(X, y, iterations=1)
+        self.model.get_base_model(1, self.model.get_starter_params()).fit(X, y)
+
+    def test_without_early_stopping(self):
+        X, y = self._synthetic_data()
+        model = type(self.model)(early_stopping_rounds=0)
+        model.model = model._get_model_class()(**model._model_params(None))
+
+        with self.assertWarnsRegex(UserWarning, 'No early stopping'):
+            model._train(X, y, max_epochs=3, eval_set=[(X.to_numpy(), model._prepare_target(y))],
+                         eval_name=['valid'], eval_metric=model._get_eval_metric(y))
+
+        self.assertEqual(3, model.get_best_iteration())
+
     def test_init_leaves_the_global_torch_seed_alone(self):
         torch.manual_seed(123)
 

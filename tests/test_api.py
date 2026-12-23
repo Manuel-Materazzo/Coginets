@@ -162,6 +162,8 @@ class TestApi(unittest.TestCase):
         self.assertEqual(health['status'], 'ok')
         self.assertEqual(set(health['manifest']['artifacts']), set(ARTIFACT_FILES))
         self.assertEqual(health['manifest']['versions']['pandas'], pd.__version__)
+        for library in ('torch', 'pytorch-tabnet'):
+            self.assertIsNotNone(health['manifest']['versions'][library])
 
     def test_changed_artifact_is_refused(self):
         target_dir = self._copy_bundle()

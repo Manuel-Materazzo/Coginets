@@ -41,7 +41,7 @@ class Trainer(ABC):
     _CLASSIFICATION_METRICS = {AccuracyMetric.AUC, AccuracyMetric.Accuracy, AccuracyMetric.QWK}
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
-                 grouping_columns: list[str] | None = None, n_splits: int = 5):
+                 grouping_columns: list[str] | str | None = None, n_splits: int = 5):
         """
         :param metric: defaults to MAE for regression and AUC for classification.
         :param grouping_columns: rows sharing the same values in these columns are never split between
@@ -58,6 +58,8 @@ class Trainer(ABC):
         self.pipeline: DTPipeline = pipeline
         self.metric: AccuracyMetric = metric
         self.model_wrapper = model_wrapper
+        if isinstance(grouping_columns, str):
+            grouping_columns = [grouping_columns]
         self.grouping_columns = grouping_columns or None
         self.n_splits = n_splits
         self.evals: list = []
