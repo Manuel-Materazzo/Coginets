@@ -1,10 +1,12 @@
 import importlib
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 from hyperopt import hp
+from optuna.trial import TrialState
 from sklearn.datasets import make_classification
 
 from src.enums.accuracy_metric import AccuracyMetric
@@ -12,24 +14,30 @@ from src.enums.optimization_direction import OptimizationDirection
 from src.hyperparameter_optimizers import default_grid_optimizer
 from src.hyperparameter_optimizers.custom_grid_optimizer import CustomGridOptimizer
 from src.hyperparameter_optimizers.default_grid_optimizer import DefaultGridOptimizer
+from src.hyperparameter_optimizers.hp_optimizer import describe_node
 from src.hyperparameter_optimizers.hyperopt_bayesian_optimizer import HyperoptBayesianOptimizer
 from src.hyperparameter_optimizers.optuna_optimizer import OptunaOptimizer
+from src.models.lgbm_classifier import LGBMClassifierWrapper
+from src.models.lgbm_regressor import LGBMRegressorWrapper
 from src.models.tabnet_regressor import TabNetRegressorWrapper
 from src.models.xgb_classifier import XGBClassifierWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
 from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
+from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
 from src.trainers.simple_trainer import SimpleTrainer
+from tests.ensembles.test_ensemble_behaviour import NumericPipeline, make_data
 
 BAYESIAN_OPTIMIZERS = (OptunaOptimizer, HyperoptBayesianOptimizer)
 MOCKED_OPTIMIZERS = BAYESIAN_OPTIMIZERS + (CustomGridOptimizer,)
 
-XGB_RANGES = {'max_depth': (3, 10), 'min_child_weight': (1, 6), 'gamma': (0, 0.5), 'colsample_bytree': (0.5, 1),
-              'subsample': (0.5, 1), 'reg_alpha': (0, 10), 'reg_lambda': (0, 1)}
+XGB_RANGES = {'max_depth': (3, 10), 'min_child_weight': (1, 20), 'gamma': (0, 0.5), 'colsample_bytree': (0.5, 1),
+              'subsample': (0.5, 1), 'reg_alpha': (0, 10), 'reg_lambda': (1e-3, 10)}
 CATBOOST_RANGES = {'depth': (4, 10), 'l2_leaf_reg': (0, 10), 'bagging_temperature': (0.1, 2),
                    'colsample_bylevel': (0.5, 1), 'random_strength': (0, 10), 'min_data_in_leaf': (1, 100),
                    'max_bin': (100, 500)}
 LGBM_RANGES = {'num_leaves': (8, 64), 'max_depth': (3, 12), 'min_child_samples': (5, 100), 'subsample': (0.5, 1),
-               'colsample_bytree': (0.5, 1)}
+               'colsample_bytree': (0.5, 1), 'reg_alpha': (1e-3, 10), 'reg_lambda': (1e-3, 10),
+               'min_child_weight': (1e-3, 10), 'max_bin': (63, 511)}
 HGB_RANGES = {'max_leaf_nodes': (31, 100), 'max_depth': (3, 10), 'min_samples_leaf': (20, 100),
               'l2_regularization': (0, 1), 'max_features': (0.5, 1), 'max_bins': (2, 255)}
 TABNET_RANGES = {'n_d_n_a': (8, 16), 'n_steps': (3, 5), 'n_shared': (2, 5), 'mask_type': {'entmax', 'sparsemax'},
@@ -39,8 +47,8 @@ DOCUMENTED_RANGES = {
     'xgb_classifier.XGBClassifierWrapper': XGB_RANGES,
     'catboost_regressor.CatBoostRegressorWrapper': CATBOOST_RANGES,
     'catboost_classifier.CatBoostClassifierWrapper': CATBOOST_RANGES,
-    'lgbm_regressor.LGBMRegressorWrapper': {**LGBM_RANGES, 'reg_alpha': (1e-3, 10), 'reg_lambda': (1e-3, 10)},
-    'lgbm_classifier.LGBMClassifierWrapper': {**LGBM_RANGES, 'reg_alpha': (0, 10), 'reg_lambda': (0, 1)},
+    'lgbm_regressor.LGBMRegressorWrapper': LGBM_RANGES,
+    'lgbm_classifier.LGBMClassifierWrapper': LGBM_RANGES,
     'hgb_regressor.HGBRegressorWrapper': HGB_RANGES,
     'hgb_classifier.HGBClassifierWrapper': HGB_RANGES,
     'tabnet_regressor.TabNetRegressorWrapper': TABNET_RANGES,
@@ -340,3 +348,107 @@ class TestDefaultGridSearch(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FoldReportingTrainer(SimpleTrainer):
+    """
+    Trains nothing: every validation reports five folds whose score is params['max_depth'], after a pause.
+    """
+
+    def __init__(self, model, pause: float = 0.0):
+        super().__init__(pipeline=None, model_wrapper=model, metric=AccuracyMetric.MAE)
+        self.pause = pause
+
+    def validate_model(self, X, y, log_level=1, iterations=None, params=None, output_prediction_comparison=False,
+                       on_fold=None, **kwargs):
+        time.sleep(self.pause)
+        value = float(params['max_depth'])
+        for fold in range(5):
+            if on_fold is not None:
+                on_fold(fold, value)
+        return value, 3, None
+
+
+class TestTuningControls(unittest.TestCase):
+
+    def test_optuna_prunes_bad_trials(self):
+        model = XGBRegressorWrapper()
+        optimizer = OptunaOptimizer(FoldReportingTrainer(model), model, n_trials=30)
+
+        optimizer.tune(None, None, 0.01)
+
+        states = {trial.state for trial in optimizer.study.trials}
+        self.assertIn(TrialState.PRUNED, states)
+
+    def test_optuna_without_pruning_prunes_nothing(self):
+        model = XGBRegressorWrapper()
+        optimizer = OptunaOptimizer(FoldReportingTrainer(model), model, n_trials=30, pruning=False)
+
+        optimizer.tune(None, None, 0.01)
+
+        self.assertNotIn(TrialState.PRUNED, {trial.state for trial in optimizer.study.trials})
+
+    def test_optuna_first_trial_is_starter(self):
+        model = XGBRegressorWrapper()
+        optimizer = OptunaOptimizer(FoldReportingTrainer(model), model, n_trials=1)
+
+        optimizer.tune(None, None, 0.01)
+
+        first = optimizer.study.trials[0].params
+        self.assertEqual(first['max_depth'], 5)
+        self.assertEqual(first['min_child_weight'], 1)
+        self.assertEqual(first['gamma'], 0)
+        self.assertEqual(first['subsample'], 0.8)
+        self.assertEqual(first['colsample_bytree'], 0.8)
+
+    def test_hyperopt_first_trial_is_starter(self):
+        model = XGBRegressorWrapper()
+        optimizer = HyperoptBayesianOptimizer(FoldReportingTrainer(model), model, n_trials=1)
+        evaluated = []
+        original = optimizer.trainer.validate_model
+        optimizer.trainer.validate_model = lambda *args, **kwargs: evaluated.append(kwargs['params']) or original(
+            *args, **kwargs)
+
+        optimizer.tune(None, None, 0.01)
+
+        self.assertEqual(evaluated[0]['max_depth'], 5)
+        self.assertEqual(evaluated[0]['subsample'], 0.8)
+
+    def test_starter_values_outside_the_space_are_left_out(self):
+        model = XGBRegressorWrapper()
+        model.get_starter_params = lambda: {'max_depth': 50, 'subsample': 0.8, 'objective': 'reg:squarederror'}
+        optimizer = OptunaOptimizer(FoldReportingTrainer(model), model)
+
+        self.assertEqual(optimizer._starter_values(), {'subsample': 0.8})
+
+    def test_timeout_stops_tuning(self):
+        model = XGBRegressorWrapper()
+        for optimizer_class in BAYESIAN_OPTIMIZERS:
+            with self.subTest(optimizer_class.__name__):
+                optimizer = optimizer_class(FoldReportingTrainer(model, pause=0.05), model, n_trials=1000,
+                                            timeout=0.5)
+                evaluated = []
+                original = optimizer.trainer.validate_model
+                optimizer.trainer.validate_model = lambda *a, **k: evaluated.append(1) or original(*a, **k)
+
+                optimizer.tune(None, None, 0.01)
+
+                self.assertLess(len(evaluated), 1000)
+
+    def test_lgbm_spaces_are_log_scale(self):
+        for model in (LGBMRegressorWrapper(), LGBMClassifierWrapper()):
+            space = model.get_bayesian_space()
+            for key in ('reg_alpha', 'reg_lambda'):
+                with self.subTest(model=type(model).__name__, key=key):
+                    self.assertEqual(describe_node(space[key])[1], 'loguniform')
+
+    def test_on_fold_reports_running_mean(self):
+        X, y = make_data()
+        trainer = AccurateCrossTrainer(NumericPipeline(X), XGBRegressorWrapper(early_stopping_rounds=3), n_splits=3)
+        reports = []
+
+        accuracy, _, _ = trainer.validate_model(X, y, log_level=0, params={'learning_rate': 0.3},
+                                                on_fold=lambda fold, value: reports.append((fold, value)))
+
+        self.assertEqual([fold for fold, _ in reports], [0, 1, 2])
+        self.assertAlmostEqual(reports[-1][1], accuracy)

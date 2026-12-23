@@ -1,7 +1,6 @@
 from typing import Any
 
 import numpy as np
-from hyperopt import hp
 from lightgbm import LGBMClassifier
 
 from src.enums.objective import Objective
@@ -33,17 +32,6 @@ class LGBMClassifierWrapper(LGBMBaseWrapper):
             'subsample': 1.0,
             'subsample_freq': 1,
             'n_jobs': -1
-        }
-
-    def get_bayesian_space(self) -> dict:
-        return {
-            "num_leaves": hp.quniform("num_leaves", 8, 64, 1),
-            "max_depth": hp.quniform("max_depth", 3, 12, 1),
-            "min_child_samples": hp.quniform("min_child_samples", 5, 100, 1),
-            "subsample": hp.uniform("subsample", 0.5, 1.0),
-            "colsample_bytree": hp.uniform("colsample_bytree", 0.5, 1.0),
-            'reg_alpha': hp.uniform('reg_alpha', 0, 10),
-            'reg_lambda': hp.uniform('reg_lambda', 0, 1)
         }
 
     def predict_proba(self, X: Any) -> np.ndarray:

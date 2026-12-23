@@ -76,18 +76,22 @@ class XGBBaseWrapper(ModelWrapper):
             {
                 'recalibrate_iterations': False,
                 'reg_alpha': [0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100]
+            },
+            {
+                'recalibrate_iterations': False,
+                'reg_lambda': [0, 0.01, 0.1, 1, 5, 10]
             }
         ]
 
     def get_bayesian_space(self) -> dict:
         return {
             'max_depth': hp.quniform("max_depth", 3, 10, 1),
-            'min_child_weight': hp.quniform('min_child_weight', 1, 6, 1),
+            'min_child_weight': hp.quniform('min_child_weight', 1, 20, 1),
             'gamma': hp.uniform('gamma', 0, 0.5),
             'colsample_bytree': hp.uniform('colsample_bytree', 0.5, 1),
             'subsample': hp.uniform('subsample', 0.5, 1),
             'reg_alpha': hp.uniform('reg_alpha', 0, 10),
-            'reg_lambda': hp.uniform('reg_lambda', 0, 1),
+            'reg_lambda': hp.loguniform('reg_lambda', np.log(1e-3), np.log(10.0)),
         }
 
     def fit(self, X, y, iterations, params=None):

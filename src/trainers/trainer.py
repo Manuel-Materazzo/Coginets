@@ -14,6 +14,7 @@ from src.models.model_inference_wrapper import ModelInferenceWrapper
 from src.models.model_wrapper import ModelWrapper
 from src.pipelines.dt_pipeline import DTPipeline
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any
 
 from src.utils.logger import log
@@ -221,7 +222,8 @@ class Trainer(ABC):
 
     @abstractmethod
     def validate_model(self, X: DataFrame, y: Series, log_level=1, iterations=None, params=None,
-                       output_prediction_comparison=False) -> tuple[float, int, DataFrame]:
+                       output_prediction_comparison=False,
+                       on_fold: Callable[[int, float], None] | None = None) -> tuple[float, int, DataFrame]:
         """
         Validates the model.
         :param X:
@@ -230,6 +232,8 @@ class Trainer(ABC):
         :param iterations:
         :param params:
         :param output_prediction_comparison:
+        :param on_fold: called after each validation fold with its index and the mean score so far. It may raise to
+            stop the validation, e.g. to prune a tuning trial.
         :return:
         """
 

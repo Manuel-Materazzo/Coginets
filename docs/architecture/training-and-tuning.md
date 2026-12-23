@@ -53,8 +53,10 @@ All take a trainer as the judge, search in the direction of its metric, restart 
 |---|---|---|
 | Custom grid (recommended grid) | Step by step: search one group of parameters, fix the winners, move on | The trainer's own validation, early stopped for every combination |
 | Default grid | Same steps, using scikit-learn's grid search | The trainer's folds, with a round count re-estimated before every step and fixed within it |
-| Optuna | Bayesian search, 100 trials | The trainer's own validation |
-| Hyperopt | Bayesian search, 100 trials | The trainer's own validation |
+| Optuna | Bayesian search, 100 trials by default, optional time limit, pruning | The trainer's own validation |
+| Hyperopt | Bayesian search, 100 trials by default, optional time limit | The trainer's own validation |
+
+Both Bayesian searches try the model's starter parameters first, for the keys their space covers (Hyperopt, which needs a value for every key, takes the middle of the range for the others). Optuna prunes by default: the trainer reports its running mean score after every fold, and after 10 complete trials a trial whose running mean is worse than the median of earlier trials at the same fold stops there. A one-fold (simple) trainer never prunes. Pruning is off when trials run in parallel processes.
 
 Each combination of the custom grid gets its own round count, so steps that change model capacity (such as tree depth) are compared fairly. Scikit-learn's grid search cannot stop early per combination: the default grid stays biased, within a step, towards the values that suit the step's round count.
 

@@ -1,7 +1,8 @@
 import copy
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
+import numpy as np
 from pandas import DataFrame, Series
 
 from src.enums.accuracy_metric import AccuracyMetric
@@ -25,7 +26,8 @@ class AccurateCrossTrainer(Trainer):
             yield X.iloc[train_index], X.iloc[val_index], y.iloc[train_index], y.iloc[val_index]
 
     def validate_model(self, X: DataFrame, y: Series, log_level=2, iterations=None, params=None,
-                       output_prediction_comparison=False) -> tuple[float, int, DataFrame]:
+                       output_prediction_comparison=False,
+                       on_fold: Callable[[int, float], None] | None = None) -> tuple[float, int, DataFrame]:
         """
         Trains one model per fold (those of cv, or n_splits, 5 by default) by cross-validation.
         Data is split into folds, each model is trained on all folds but one and validated on the remaining one.
@@ -72,6 +74,8 @@ class AccurateCrossTrainer(Trainer):
 
                 best_rounds.append(best_iteration)
                 cv_scores.append(accuracy)
+                if on_fold is not None:
+                    on_fold(len(cv_scores) - 1, float(np.mean(cv_scores)))
                 split = next_split
         finally:
             self.pipeline = original_pipeline

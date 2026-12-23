@@ -17,7 +17,6 @@ State as of 2026-12-23. Nothing here is implemented. The repository holds no com
 | Early-stopping patience is a fixed round count (100 by default), whatever the learning rate. | At very low learning rates even 100 rounds may cover little progress; the round cap does scale with the rate. |
 | Classification decisions are implicit: labels come from a 0.5 threshold, the positive class is the second sorted label, labels are not encoded (XGBoost needs 0 to K-1), and QWK is computed on argmax classes. | Imbalanced or ordinal targets get choices nobody made; non-numeric labels fail with XGBoost. |
 | The logger prints box-drawing characters. | On Windows with redirected output (cp1252) a warning raises `UnicodeEncodeError` unless `PYTHONIOENCODING=utf-8` is set. |
-| LightGBM regularization is searched on a log scale for regression and a linear scale for classification. | Possibly unintended difference in tuning behaviour. |
 | The API has no authentication, rate limit or request body size limit. | It must sit behind a proxy if exposed. |
 | The root README advertises a SonarQube quality gate and a hosted live preview. | Neither is configured in this repository, so their state could not be verified. |
 

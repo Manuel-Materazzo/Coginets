@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 from pandas import DataFrame, Series
@@ -29,7 +30,8 @@ class CachedAccurateCrossTrainer(AccurateCrossTrainer):
         return self.splits
 
     def validate_model(self, X: DataFrame, y: Series, log_level=2, iterations=None, params=None,
-                       output_prediction_comparison=False) -> tuple[float, int, DataFrame]:
+                       output_prediction_comparison=False,
+                       on_fold: Callable[[int, float], None] | None = None) -> tuple[float, int, DataFrame]:
         """
         Same as AccurateCrossTrainer.validate_model, using the splits cached at initialization time.
 
@@ -40,4 +42,4 @@ class CachedAccurateCrossTrainer(AccurateCrossTrainer):
                              "as this trainer uses cached splits.")
 
         return super().validate_model(X, y, log_level=log_level, iterations=iterations, params=params,
-                                      output_prediction_comparison=output_prediction_comparison)
+                                      output_prediction_comparison=output_prediction_comparison, on_fold=on_fold)

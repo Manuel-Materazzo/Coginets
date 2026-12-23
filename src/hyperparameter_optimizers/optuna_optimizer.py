@@ -1,11 +1,10 @@
-import math
 from typing import Any
 
 import optuna
 from pandas import DataFrame, Series
 
 from src.enums.optimization_direction import OptimizationDirection
-from src.hyperparameter_optimizers.hp_optimizer import HyperparameterOptimizer
+from src.hyperparameter_optimizers.hp_optimizer import HyperparameterOptimizer, describe_node
 from src.models.model_wrapper import ModelWrapper
 from src.trainers.trainer import Trainer
 
@@ -13,18 +12,24 @@ from src.trainers.trainer import Trainer
 class OptunaOptimizer(HyperparameterOptimizer):
     def __init__(self, trainer: Trainer, model_wrapper: ModelWrapper,
                  direction: OptimizationDirection | None = None, seed: int = 0,
-                 distributed: bool = False):
+                 distributed: bool = False, n_trials: int = 100, timeout: float | None = None,
+                 pruning: bool = True):
         """
         :param distributed: run the trials in parallel processes with optuna_distributed.
             Parallel trials finish in any order, so the seed no longer makes tuning reproducible.
-            optuna_distributed does not support this on Windows without a Dask client.
+            optuna_distributed does not support this on Windows without a Dask client. Disables pruning.
+        :param n_trials: most trials to run.
+        :param timeout: seconds after which no new trial starts, None for no limit.
+        :param pruning: stop unpromising trials after a fold, with a median pruner (10 startup trials).
         """
         super().__init__(trainer, model_wrapper, direction=direction, seed=seed)
         self.distributed = distributed
         self.y = None
         self.X = None
         self.study = None
-        self.trials = 100
+        self.trials = n_trials
+        self.timeout = timeout
+        self.pruning = pruning and not distributed
         self.domain_space = model_wrapper.get_bayesian_space()
 
     def show_param_importance(self):
@@ -44,12 +49,18 @@ class OptunaOptimizer(HyperparameterOptimizer):
         self.X = X
         self.y = y
 
+        pruner = optuna.pruners.MedianPruner(n_startup_trials=10, n_warmup_steps=1) if self.pruning \
+            else optuna.pruners.NopPruner()
         self.study = optuna.create_study(direction=self.direction.value.lower(),
-                                         sampler=optuna.samplers.TPESampler(seed=self.seed))
+                                         sampler=optuna.samplers.TPESampler(seed=self.seed), pruner=pruner)
+        labels = {key: describe_node(node)[0] for key, node in self.domain_space.items()}
+        starter = self._starter_values()
+        if starter:
+            self.study.enqueue_trial({labels[key]: value for key, value in starter.items()})
         if self.distributed:
             import optuna_distributed
             self.study = optuna_distributed.from_study(self.study)
-        self.study.optimize(self.__objective, n_trials=self.trials)
+        self.study.optimize(self.__objective, n_trials=self.trials, timeout=self.timeout)
 
         best = self.study.best_trial.user_attrs['sampled_params']
         self.params = self.model_wrapper.with_learning_rate({**self.params, **best}, final_lr)
@@ -59,54 +70,37 @@ class OptunaOptimizer(HyperparameterOptimizer):
     def __objective(self, trial: Any) -> float:
         """
         Defines the objective function to be optimized.
-        Trains a model with hyperparameters and returns the trainer's metric.
+        Trains a model with hyperparameters and returns the trainer's metric. With pruning, the running mean score is
+        reported after every fold, and an unpromising trial stops there.
         :return:
         """
         sampled = {key: self.__suggest(trial, node) for key, node in self.domain_space.items()}
         # kept keyed like the space: study.best_params is keyed by hyperopt label instead
         trial.set_user_attr('sampled_params', sampled)
 
-        accuracy, _, _ = self.trainer.validate_model(self.X, self.y, log_level=0,
-                                                     params={**self.params, **sampled})
+        def report(fold: int, running_mean: float) -> None:
+            trial.report(running_mean, fold)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
+
+        accuracy, _, _ = self.trainer.validate_model(self.X, self.y, log_level=0, params={**self.params, **sampled},
+                                                     on_fold=report if self.pruning else None)
         return accuracy
 
     @staticmethod
     def __suggest(trial: Any, node: Any) -> Any:
         """
-        Converts a hyperopt space expression into the matching Optuna suggestion.
-        Supports hp.uniform, hp.loguniform, hp.quniform, hp.uniformint, hp.randint and hp.choice between constants.
+        Converts a hyperopt space expression into the matching Optuna suggestion (see describe_node).
         """
-        if node.name == 'switch':  # hp.choice
-            choice, *options = node.pos_args
-            label, distribution = choice.pos_args
-            if distribution.name != 'randint':  # hp.pchoice
-                raise NotImplementedError(distribution.name)
-            if any(option.name != 'literal' for option in options):
-                raise NotImplementedError('hp.choice between nested spaces')
-            return trial.suggest_categorical(label.obj, [option.obj for option in options])
-
-        # hp.uniformint is int(float(...)), the other numeric spaces are float(...), hp.randint has no wrapper
-        while node.name in ('int', 'float'):
-            node = node.pos_args[0]
-        if node.name != 'hyperopt_param':
-            raise NotImplementedError(node.name)
-
-        label, distribution = node.pos_args
-        label = label.obj
-        match distribution.name:
+        label, kind, spec = describe_node(node)
+        match kind:
+            case 'choice':
+                return trial.suggest_categorical(label, spec['options'])
             case 'uniform':
-                return trial.suggest_float(label, distribution.arg['low'].obj, distribution.arg['high'].obj)
+                return trial.suggest_float(label, spec['low'], spec['high'])
             case 'loguniform':
-                # hyperopt expresses loguniform bounds in log space, optuna in linear space
-                return trial.suggest_float(label, math.exp(distribution.arg['low'].obj),
-                                           math.exp(distribution.arg['high'].obj), log=True)
+                return trial.suggest_float(label, spec['low'], spec['high'], log=True)
             case 'quniform':
-                return trial.suggest_int(label, distribution.arg['low'].obj, distribution.arg['high'].obj,
-                                         step=int(distribution.arg['q'].obj))
+                return trial.suggest_int(label, spec['low'], spec['high'], step=int(spec['q']))
             case 'randint':
-                # randint(upper) or randint(low, high), upper bound excluded
-                bounds = [arg.obj for arg in distribution.pos_args]
-                low, high = bounds if len(bounds) == 2 else (0, bounds[0])
-                return trial.suggest_int(label, low, high - 1)
-            case _:
-                raise NotImplementedError(distribution.name)
+                return trial.suggest_int(label, spec['low'], spec['high'] - 1)

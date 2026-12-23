@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 from pandas import DataFrame, Series
@@ -34,7 +35,8 @@ class SimpleTrainer(Trainer):
         return train_test_split(X, y, random_state=self.seed, stratify=stratify)
 
     def validate_model(self, X: DataFrame, y: Series, log_level=1, iterations=None, params=None,
-                       output_prediction_comparison=False) -> tuple[float, int, DataFrame]:
+                       output_prediction_comparison=False,
+                       on_fold: Callable[[int, float], None] | None = None) -> tuple[float, int, DataFrame]:
         """
         Trains a Model on the provided training data by splitting it into training and validation sets.
         When no iterations are provided, uses early stopping and returns the optimal number of iterations
@@ -51,6 +53,8 @@ class SimpleTrainer(Trainer):
         best_iteration, accuracy, prediction_comparison = self._train_and_score(
             *self._split(X, y), iterations=iterations, params=params,
             output_prediction_comparison=output_prediction_comparison)
+        if on_fold is not None:
+            on_fold(0, accuracy)
         if log_level > 0:
             log.result("Validation {}".format(self.metric.value), accuracy)
 
