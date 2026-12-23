@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,7 @@ from src.models.lgbm_regressor import LGBMRegressorWrapper
 from src.models.tabnet_regressor import TabNetRegressorWrapper
 from src.models.transformed_target_wrapper import TransformedTargetWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
+from src.pipelines.dt_pipeline import DTPipeline
 from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
 from src.utils.split_utils import ShuffledGroupKFold
 from tests.ensembles.test_ensemble_behaviour import NumericPipeline, make_data
@@ -178,3 +180,45 @@ class TestRepeats(unittest.TestCase):
 
         self.assertEqual(len(model.members[0].folds), 6)
         self.assertEqual(model.predict(X).shape, (len(X),))
+
+
+class TestExtraRows(unittest.TestCase):
+
+    def _extra(self, rows: int = 30):
+        extra_X, extra_y = make_data(rows=rows)
+        return extra_X.set_axis(range(1000, 1000 + rows)), extra_y.set_axis(range(1000, 1000 + rows))
+
+    def test_extra_rows_train_but_never_validate(self):
+        X, y = make_data()
+        extra = self._extra()
+        trainer = xgb_trainer(X, extra_train=extra)
+        fold_sizes = [len(train_y) for _, _, train_y, _ in trainer._get_splits(X, y)]
+
+        with mock.patch.object(DTPipeline, 'fit_transform', autospec=True,
+                               side_effect=DTPipeline.fit_transform) as fit_transform:
+            _, _, comparisons = trainer.validate_model(X, y, log_level=0, params=PARAMS,
+                                                       output_prediction_comparison=True)
+
+        self.assertEqual([len(call.args[1]) for call in fit_transform.call_args_list],
+                         [size + len(extra[1]) for size in fold_sizes])
+        self.assertEqual(sorted(comparisons.index), sorted(y.index))
+
+    def test_extra_rows_in_refit(self):
+        X, y = make_data()
+        extra = self._extra()
+        trainer = xgb_trainer(X, extra_train=extra)
+        trainer.validate_model(X, y, log_level=0, params=PARAMS, keep_models=True)
+
+        with mock.patch.object(DTPipeline, 'fit_transform', autospec=True,
+                               side_effect=DTPipeline.fit_transform) as fit_transform:
+            trainer.final_model(X, y, params=PARAMS, strategy='refit')
+
+        self.assertEqual([len(call.args[1]) for call in fit_transform.call_args_list], [len(X) + len(extra[1])])
+
+    def test_extra_columns_mismatch_raises(self):
+        X, y = make_data()
+        extra_X, extra_y = self._extra()
+        trainer = xgb_trainer(X, extra_train=(extra_X.drop(columns='f2'), extra_y))
+
+        with self.assertRaisesRegex(ValueError, 'columns'):
+            trainer.validate_model(X, y, log_level=0, params=PARAMS)

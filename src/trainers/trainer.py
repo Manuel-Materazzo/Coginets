@@ -44,7 +44,8 @@ class Trainer(ABC):
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: Metric | None = None,
                  grouping_columns: list[str] | str | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0,
-                 seeds: list[int] | None = None, n_repeats: int = 1):
+                 seeds: list[int] | None = None, n_repeats: int = 1,
+                 extra_train: tuple[DataFrame, Series] | None = None):
         """
         :param metric: defaults to MAE for regression and AUC for classification.
         :param grouping_columns: rows sharing the same values in these columns are never split between
@@ -58,6 +59,9 @@ class Trainer(ABC):
             model with the parameters' own seed.
         :param n_repeats: repeats of the default folds, repeat r shuffled with seed + r. The out of fold predictions are
             averaged per row, the score and round count over all folds of all repeats.
+        :param extra_train: rows (X, y) added to the training part of every fold and to a refit, never validated, and
+            ignored by grouping and stratification, e.g. an original dataset next to a synthetic competition one.
+            Their columns must be those of X.
         :raises ValueError: if n_repeats is below 1, or above 1 with cv.
         """
         objective = model_wrapper.get_objective()
@@ -80,6 +84,7 @@ class Trainer(ABC):
         if n_repeats > 1 and cv is not None:
             raise ValueError("n_repeats repeats the default folds: it can't be used with cv")
         self.n_repeats = n_repeats
+        self.extra_train = extra_train
         self.seed = seed
         if seeds is not None and len(seeds) == 0:
             raise ValueError("seeds must hold at least one seed, or be None")
@@ -268,12 +273,27 @@ class Trainer(ABC):
 
         return best_iteration, accuracy, prediction_comparison
 
+    def _with_extra_rows(self, X: DataFrame, y: Series) -> tuple[DataFrame, Series]:
+        """
+        Appends the extra training rows, with the columns of X in its order.
+        :raises ValueError: if the extra rows' columns are not those of X.
+        """
+        if self.extra_train is None:
+            return X, y
+        extra_X, extra_y = self.extra_train
+        if set(extra_X.columns) != set(X.columns) or len(extra_X.columns) != len(X.columns):
+            missing, unknown = set(X.columns) - set(extra_X.columns), set(extra_X.columns) - set(X.columns)
+            raise ValueError(f"The extra training rows must have the columns of X: missing {sorted(map(str, missing))}, "
+                             f"unknown {sorted(map(str, unknown))}")
+        return pd.concat([X, extra_X[X.columns]]), pd.concat([y, extra_y.rename(y.name)])
+
     def _train_one(self, train_X: DataFrame, val_X: DataFrame, train_y: Series, val_y: Series,
                    iterations: int | None, params: dict | None) -> DataFrame:
         """
         Trains one model, with early stopping without iterations.
         :return: the transformed validation rows.
         """
+        train_X, train_y = self._with_extra_rows(train_X, train_y)
         if iterations is None:
             _, processed_val_X = self.train_model(train_X, train_y, val_X, val_y, params=params)
             return processed_val_X
@@ -324,7 +344,7 @@ class Trainer(ABC):
             models = []
             for seed in self.seeds or [None]:
                 seeded = params if seed is None else self.model_wrapper.with_seed(params, seed)
-                model, _ = self.train_model(X, y, iterations=max(1, rounds), params=seeded)
+                model, _ = self.train_model(*self._with_extra_rows(X, y), iterations=max(1, rounds), params=seeded)
                 models.append(copy.deepcopy(model))
             folds = [FoldModel(copy.deepcopy(self.pipeline), models, list(X.columns),
                                self.model_wrapper.get_objective())]

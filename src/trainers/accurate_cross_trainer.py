@@ -15,9 +15,10 @@ class AccurateCrossTrainer(Trainer):
 
     def __init__(self, pipeline: DTPipeline, model_wrapper: ModelWrapper, metric: AccuracyMetric | None = None,
                  grouping_columns: list[str] | None = None, n_splits: int = 5, cv: Any = None, seed: int = 0,
-                 seeds: list[int] | None = None, n_repeats: int = 1):
+                 seeds: list[int] | None = None, n_repeats: int = 1,
+                 extra_train: tuple[DataFrame, Series] | None = None):
         super().__init__(pipeline, model_wrapper, metric=metric, grouping_columns=grouping_columns, n_splits=n_splits,
-                         cv=cv, seed=seed, seeds=seeds, n_repeats=n_repeats)
+                         cv=cv, seed=seed, seeds=seeds, n_repeats=n_repeats, extra_train=extra_train)
 
     def _get_splits(self, X: DataFrame, y: Series) -> Iterable[tuple[DataFrame, DataFrame, Series, Series]]:
         """

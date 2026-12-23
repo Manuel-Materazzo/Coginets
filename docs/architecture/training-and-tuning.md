@@ -31,6 +31,8 @@ Every trainer also takes a **custom splitter** (any scikit-learn splitter, for e
 
 Cross-validation trainers can **repeat** the default folds: repeat r shuffles with seed + r, so the folds differ between repeats. Every row then gets one out-of-fold prediction per repeat; they are averaged per row (probabilities before they become labels), and the row keeps its first repeat's fold number. The score and round count are means over all folds of all repeats, and each fold's score is kept. The final fold-average model averages the fold models of every repeat. Repeats need the default folds (not a custom splitter) and a unique row index.
 
+Trainers also take **extra training rows** (features and target), for example the original dataset a synthetic competition set was generated from. They are added to the training part of every fold and to a refit, are never validated or scored, and play no part in grouping or stratification. Their columns must be those of the training rows.
+
 For time series without a suitable splitter, a helper cuts each series into contiguous blocks of rows, to use as a grouping column. It keeps neighbouring rows together, but it doesn't validate on the future, and the block column must be left out of the features.
 
 ## Results
