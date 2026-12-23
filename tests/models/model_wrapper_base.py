@@ -136,6 +136,9 @@ class ModelWrapperBase(unittest.TestCase):
         self.assertEqual(len(importance), 50)
         self.assertTrue(importance['importance'].is_monotonic_decreasing)
         self.assertLessEqual(importance['importance'].sum(), 100 + 1e-6)
+        # equal importances: the top 50 of 60 must keep 50/60 of the total, not be rescaled to 100
+        truncated = self.model._importance_frame([1] * 60, list(X.columns))
+        self.assertAlmostEqual(truncated['importance'].sum(), 50 / 60 * 100)
         few_X, few_y = self._synthetic_data()
         self.model.fit(few_X, few_y, iterations=20)
         self.assertAlmostEqual(self.model.get_feature_importance(list(few_X.columns))['importance'].sum(), 100)
