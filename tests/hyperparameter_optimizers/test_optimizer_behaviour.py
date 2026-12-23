@@ -1,0 +1,255 @@
+import importlib
+import unittest
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pandas as pd
+from hyperopt import hp
+from sklearn.datasets import make_classification
+
+from src.enums.accuracy_metric import AccuracyMetric
+from src.enums.optimization_direction import OptimizationDirection
+from src.hyperparameter_optimizers import default_grid_optimizer
+from src.hyperparameter_optimizers.custom_grid_optimizer import CustomGridOptimizer
+from src.hyperparameter_optimizers.default_grid_optimizer import DefaultGridOptimizer
+from src.hyperparameter_optimizers.hyperopt_bayesian_optimizer import HyperoptBayesianOptimizer
+from src.hyperparameter_optimizers.optuna_optimizer import OptunaOptimizer
+from src.models.tabnet_regressor import TabNetRegressorWrapper
+from src.models.xgb_classifier import XGBClassifierWrapper
+from src.models.xgb_regressor import XGBRegressorWrapper
+from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
+from src.trainers.simple_trainer import SimpleTrainer
+
+BAYESIAN_OPTIMIZERS = (OptunaOptimizer, HyperoptBayesianOptimizer)
+MOCKED_OPTIMIZERS = BAYESIAN_OPTIMIZERS + (CustomGridOptimizer,)
+
+XGB_RANGES = {'max_depth': (3, 10), 'min_child_weight': (1, 6), 'gamma': (0, 0.5), 'colsample_bytree': (0.5, 1),
+              'subsample': (0.5, 1), 'reg_alpha': (0, 10), 'reg_lambda': (0, 1)}
+CATBOOST_RANGES = {'depth': (4, 10), 'l2_leaf_reg': (0, 10), 'bagging_temperature': (0.1, 2),
+                   'colsample_bylevel': (0.5, 1), 'random_strength': (0, 10), 'min_data_in_leaf': (1, 100),
+                   'max_bin': (100, 500)}
+LGBM_RANGES = {'num_leaves': (8, 64), 'max_depth': (3, 12), 'min_child_samples': (5, 100), 'subsample': (0.5, 1),
+               'colsample_bytree': (0.5, 1)}
+HGB_RANGES = {'max_leaf_nodes': (31, 100), 'max_depth': (3, 10), 'min_samples_leaf': (20, 100),
+              'l2_regularization': (0, 1), 'max_features': (0.5, 1), 'max_bins': (2, 255)}
+TABNET_RANGES = {'n_d_n_a': (8, 16), 'n_steps': (3, 5), 'n_shared': (2, 5), 'mask_type': {'entmax', 'sparsemax'},
+                 'lambda_sparse': (1e-3, 3e-3)}
+DOCUMENTED_RANGES = {
+    'xgb_regressor.XGBRegressorWrapper': XGB_RANGES,
+    'xgb_classifier.XGBClassifierWrapper': XGB_RANGES,
+    'catboost_regressor.CatBoostRegressorWrapper': CATBOOST_RANGES,
+    'catboost_classifier.CatBoostClassifierWrapper': CATBOOST_RANGES,
+    'lgbm_regressor.LGBMRegressorWrapper': {**LGBM_RANGES, 'reg_alpha': (1e-3, 10), 'reg_lambda': (1e-3, 10)},
+    'lgbm_classifier.LGBMClassifierWrapper': {**LGBM_RANGES, 'reg_alpha': (0, 10), 'reg_lambda': (0, 1)},
+    'hgb_regressor.HGBRegressorWrapper': HGB_RANGES,
+    'hgb_classifier.HGBClassifierWrapper': HGB_RANGES,
+    'tabnet_regressor.TabNetRegressorWrapper': TABNET_RANGES,
+    'tabnet_classifier.TabNetClassifierWrapper': TABNET_RANGES,
+}
+
+
+def mocked_optimizer(optimizer_class, model, score=lambda params: 1.0, trials=3, **kwargs):
+    """Optimizer whose trainer does not train: validate_model is a spy returning score(params)."""
+    evaluated = []
+
+    def validate_model(X, y, **call):
+        # a copy: the grid optimizers keep updating their params dict in place
+        evaluated.append(dict(call['params']))
+        return score(call['params']), 3, None
+
+    trainer = SimpleTrainer(pipeline=None, model_wrapper=model)
+    trainer.validate_model = validate_model
+    optimizer = optimizer_class(trainer, model, **kwargs)
+    optimizer.trials = trials
+    optimizer.evaluated_params = evaluated
+    return optimizer
+
+
+def model_with_space(space: dict) -> XGBRegressorWrapper:
+    model = XGBRegressorWrapper()
+    model.get_bayesian_space = lambda: space
+    return model
+
+
+class TestOptimizerBehaviour(unittest.TestCase):
+
+    def test_starter_params_reach_the_objective_and_the_result(self):
+        starter = XGBRegressorWrapper().get_starter_params()
+        for optimizer_class in MOCKED_OPTIMIZERS:
+            with self.subTest(optimizer_class.__name__):
+                optimizer = mocked_optimizer(optimizer_class, XGBRegressorWrapper())
+                tuned = optimizer.tune(None, None, 0.01)
+
+                for params in optimizer.evaluated_params:
+                    self.assertLessEqual(starter.keys(), params.keys())
+                    self.assertEqual(starter['objective'], params['objective'])
+                    self.assertEqual(starter['learning_rate'], params['learning_rate'])
+                self.assertEqual(0.01, tuned['learning_rate'])
+                self.assertEqual(starter['objective'], tuned['objective'])
+
+    def test_each_tune_starts_from_the_starter_params(self):
+        starter = XGBRegressorWrapper().get_starter_params()
+        for optimizer_class in MOCKED_OPTIMIZERS:
+            with self.subTest(optimizer_class.__name__):
+                optimizer = mocked_optimizer(optimizer_class, XGBRegressorWrapper())
+                first = optimizer.tune(None, None, 0.01)
+                first_copy = dict(first)
+                optimizer.evaluated_params.clear()
+
+                second = optimizer.tune(None, None, 0.02)
+
+                # with the same seed and scores, a fresh start repeats the first run
+                self.assertEqual({**first_copy, 'learning_rate': 0.02}, second)
+                self.assertEqual(starter['learning_rate'], optimizer.evaluated_params[0]['learning_rate'])
+                self.assertEqual(first_copy, first)
+
+    def test_custom_grid_second_tune_evaluates_the_starter_params_first(self):
+        starter = XGBRegressorWrapper().get_starter_params()
+        optimizer = mocked_optimizer(CustomGridOptimizer, XGBRegressorWrapper())
+        optimizer.tune(None, None, 0.01)
+        optimizer.evaluated_params.clear()
+
+        optimizer.tune(None, None, 0.01)
+
+        self.assertEqual(starter, optimizer.evaluated_params[0])
+
+    def test_final_learning_rate_uses_the_model_hook(self):
+        for optimizer_class in MOCKED_OPTIMIZERS:
+            with self.subTest(optimizer_class.__name__):
+                tuned = mocked_optimizer(optimizer_class, TabNetRegressorWrapper()).tune(None, None, 0.01)
+
+                self.assertEqual({'lr': 0.01}, tuned['optimizer_params'])
+                self.assertNotIn('learning_rate', tuned)
+
+    def test_bayesian_samples_stay_in_documented_ranges(self):
+        for model_path, ranges in DOCUMENTED_RANGES.items():
+            module_name, class_name = model_path.split('.')
+            model_class = getattr(importlib.import_module(f'src.models.{module_name}'), class_name)
+            for optimizer_class in BAYESIAN_OPTIMIZERS:
+                with self.subTest(model=class_name, optimizer=optimizer_class.__name__):
+                    optimizer = mocked_optimizer(optimizer_class, model_class(), trials=30)
+                    tuned = optimizer.tune(None, None, 0.01)
+
+                    for params in optimizer.evaluated_params + [tuned]:
+                        for key, expected in ranges.items():
+                            if isinstance(expected, set):
+                                self.assertIn(params[key], expected, key)
+                            else:
+                                self.assertGreaterEqual(params[key], expected[0], key)
+                                self.assertLessEqual(params[key], expected[1], key)
+
+    def test_bayesian_space_types_and_labels(self):
+        space = {
+            'choice_key': hp.choice('choice_label', ['a', 'b']),
+            'quniform_key': hp.quniform('quniform_label', 2, 8, 2),
+            'uniformint_key': hp.uniformint('uniformint_label', 1, 4),
+            'randint_key': hp.randint('randint_label', 3),
+            'randint_range_key': hp.randint('randint_range_label', 5, 8),
+        }
+        for optimizer_class in BAYESIAN_OPTIMIZERS:
+            with self.subTest(optimizer_class.__name__):
+                optimizer = mocked_optimizer(optimizer_class, model_with_space(space), trials=20)
+                tuned = optimizer.tune(None, None, 0.01)
+
+                for params in optimizer.evaluated_params + [tuned]:
+                    self.assertIn(params['choice_key'], ['a', 'b'])
+                    self.assertIn(params['quniform_key'], [2, 4, 6, 8])
+                    self.assertIn(params['uniformint_key'], [1, 2, 3, 4])
+                    self.assertIn(params['randint_key'], [0, 1, 2])
+                    self.assertIn(params['randint_range_key'], [5, 6, 7])
+                    for key in ('quniform_key', 'uniformint_key', 'randint_key'):
+                        self.assertIsInstance(params[key], (int, np.integer), key)
+                    self.assertFalse([key for key in params if key.endswith('_label')])
+
+    def test_optuna_rejects_unsupported_space_types(self):
+        unsupported = {
+            'normal': hp.normal('x', 0, 1),
+            'qloguniform': hp.qloguniform('x', 0, 2, 1),
+            'categorical': hp.pchoice('x', [(0.2, 'a'), (0.8, 'b')]),
+            'nested': hp.choice('x', [{'depth': hp.uniform('depth', 1, 2)}, None]),
+        }
+        for name, expression in unsupported.items():
+            with self.subTest(name):
+                optimizer = mocked_optimizer(OptunaOptimizer, model_with_space({'x': expression}))
+                with self.assertRaises(NotImplementedError):
+                    optimizer.tune(None, None, 0.01)
+
+    def test_same_seed_gives_same_result(self):
+        def score(params):
+            return params['gamma'] + params['subsample']
+
+        for optimizer_class in BAYESIAN_OPTIMIZERS:
+            with self.subTest(optimizer_class.__name__):
+                results = [mocked_optimizer(optimizer_class, XGBRegressorWrapper(), score=score, trials=15,
+                                            seed=seed).tune(None, None, 0.01) for seed in (7, 7, 8)]
+
+                self.assertEqual(results[0], results[1])
+                self.assertNotEqual(results[0], results[2])
+
+    def test_optuna_is_distributed_only_on_request(self):
+        with patch('optuna_distributed.from_study', side_effect=lambda study: study) as from_study:
+            mocked_optimizer(OptunaOptimizer, XGBRegressorWrapper()).tune(None, None, 0.01)
+            from_study.assert_not_called()
+
+            mocked_optimizer(OptunaOptimizer, XGBRegressorWrapper(), distributed=True).tune(None, None, 0.01)
+            from_study.assert_called_once()
+
+    def test_custom_grid_maximizes_negative_scores(self):
+        model = XGBRegressorWrapper()
+        model.get_grid_space = lambda: [{'recalibrate_iterations': False, 'max_depth': [3, 4, 5]}]
+        scores = {3: -0.5, 4: -0.1, 5: float('nan')}
+        optimizer = mocked_optimizer(CustomGridOptimizer, model, score=lambda params: scores.get(params['max_depth'], 0),
+                                     direction=OptimizationDirection.MAXIMIZE)
+
+        self.assertEqual(4, optimizer.tune(None, None, 0.01)['max_depth'])
+
+    def test_custom_grid_keeps_current_params_without_valid_scores(self):
+        starter = XGBRegressorWrapper().get_starter_params()
+        for direction in OptimizationDirection:
+            with self.subTest(direction.name):
+                optimizer = mocked_optimizer(CustomGridOptimizer, XGBRegressorWrapper(),
+                                             score=lambda params: float('nan'), direction=direction)
+
+                self.assertEqual({**starter, 'learning_rate': 0.01}, optimizer.tune(None, None, 0.01))
+
+
+class TestDefaultGridSearch(unittest.TestCase):
+
+    def test_uses_the_trainer_folds_and_logs_positive_errors(self):
+        X = pd.DataFrame({'group': np.repeat(range(12), 5), 'value': np.arange(60.0)})
+        y = pd.Series(np.arange(60.0))
+        model = XGBRegressorWrapper()
+        model.get_grid_space = lambda: [{'recalibrate_iterations': False, 'max_depth': [3]}]
+        trainer = SimpleTrainer(HousingPricesCompetitionDTPipeline(X), model, grouping_columns=['group'], n_splits=3)
+        trainer.validate_model = MagicMock(return_value=(1.0, 3, None))
+
+        with patch.object(default_grid_optimizer, 'GridSearchCV') as grid_search, \
+                patch.object(default_grid_optimizer.log, 'result') as log_result:
+            grid_search.return_value.best_params_ = {'model__max_depth': 3}
+            grid_search.return_value.best_score_ = -2.5
+            DefaultGridOptimizer(trainer, model).tune(X, y, 0.01, log_level=1)
+
+        folds = grid_search.call_args.kwargs['cv']
+        self.assertEqual(1, grid_search.call_args.kwargs['n_jobs'])
+        self.assertEqual(3, len(folds))
+        for train_index, val_index in folds:
+            self.assertFalse(set(X['group'].iloc[train_index]) & set(X['group'].iloc[val_index]))
+        log_result.assert_any_call("Best accuracy", 2.5)
+
+    def test_multiclass_auc(self):
+        data, target = make_classification(n_samples=90, n_classes=3, n_informative=4, random_state=0)
+        X = pd.DataFrame(data, columns=[f'f{i}' for i in range(data.shape[1])])
+        y = pd.Series(target)
+        model = XGBClassifierWrapper()
+        model.get_grid_space = lambda: [{'recalibrate_iterations': False, 'max_depth': [3]}]
+        trainer = SimpleTrainer(HousingPricesCompetitionDTPipeline(X), model, metric=AccuracyMetric.AUC, n_splits=3)
+
+        with patch.object(default_grid_optimizer.log, 'result') as log_result:
+            DefaultGridOptimizer(trainer, model).tune(X, y, 0.1, log_level=1)
+
+        score = dict(call.args for call in log_result.call_args_list)["Best accuracy"]
+        self.assertGreater(score, 0.5)
+
+
+if __name__ == '__main__':
+    unittest.main()

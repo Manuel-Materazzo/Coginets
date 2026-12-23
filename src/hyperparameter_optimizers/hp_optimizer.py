@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from typing import Any
 
 from pandas import DataFrame, Series
 
@@ -10,7 +11,11 @@ from src.trainers.trainer import Trainer
 class HyperparameterOptimizer(ABC):
 
     def __init__(self, trainer: Trainer, model_wrapper: ModelWrapper,
-                 direction: OptimizationDirection = OptimizationDirection.MINIMIZE):
+                 direction: OptimizationDirection = OptimizationDirection.MINIMIZE, seed: int = 0):
+        """
+        :param seed: seed of the random sampler, for reproducible tuning (grid searches have nothing random).
+        """
+        self.seed: int = seed
         self.trainer: Trainer = trainer
         self.model_wrapper: ModelWrapper = model_wrapper
         self.params: dict = model_wrapper.get_starter_params()
@@ -20,11 +25,15 @@ class HyperparameterOptimizer(ABC):
     def tune(self, X: DataFrame, y: Series, final_lr: float) -> dict:
         """
         Does some computer magic to tune hyperparameters.
+        Every call starts again from the model's starter params.
         :param X:
         :param y:
-        :param final_lr:
-        :return:
+        :param final_lr: learning rate set on the returned params (not necessarily the one used while tuning).
+        :return: a new dict of params.
         """
+
+    def _reset_params(self) -> None:
+        self.params = self.model_wrapper.get_starter_params()
 
     def get_optimal_boost_rounds(self, X: DataFrame, y: Series) -> int:
         """
@@ -37,16 +46,17 @@ class HyperparameterOptimizer(ABC):
         return max(1, optimal_boosting_rounds)
 
     def space_to_params(self, space: dict) -> dict:
-
-        # get the space specification
+        """
+        Casts the values sampled with hp.quniform to int (hyperopt returns them as floats).
+        :param space: sampled values, keyed like the model's bayesian space.
+        :return: a new dict.
+        """
         bayesian_space = self.model_wrapper.get_bayesian_space()
 
-        for key in space:
-            # get each parameter type
-            param_type = bayesian_space[key].pos_args[0].arg['obj'].name
+        return {key: int(value) if self.__is_quniform(bayesian_space[key]) else value
+                for key, value in space.items()}
 
-            # if quniform, hard cast to int
-            if param_type == 'quniform':
-                space[key] = int(space[key])
-
-        return space
+    @staticmethod
+    def __is_quniform(node: Any) -> bool:
+        # hp.quniform builds float(hyperopt_param(label, quniform(...)))
+        return node.name == 'float' and node.pos_args[0].pos_args[1].name == 'quniform'

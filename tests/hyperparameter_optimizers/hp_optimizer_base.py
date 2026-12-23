@@ -34,7 +34,8 @@ class HpOptimizerBase(unittest.TestCase):
 
             optimized_params = optimizer_instance.tune(X, y, 0.1)
 
-            self.assertIsNotNone(optimized_params)
+            # the tuned params must be usable as they are
+            trainer_instance.train_model(X, y, iterations=5, params=optimized_params)
 
     def _instantiate_trainer(self, trainer, X, y, model_type, metric):
         if is_x_in_signature(trainer):
