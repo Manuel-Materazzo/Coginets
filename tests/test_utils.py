@@ -12,7 +12,7 @@ from nltk.corpus import stopwords
 
 from src.utils import data_utils, text_transformation_utils
 from src.utils.json_utils import map_column, map_dtype
-from src.utils.data_utils import load_data
+from src.utils.data_utils import load_data, load_train_test
 from src.utils.logger import Logger
 from src.utils.text_transformation_utils import calculate_ari_score, calculate_clri_score, calculate_eflaw_score, \
     clean_text
@@ -76,11 +76,62 @@ class TestDataUtils(unittest.TestCase):
 
 class TestLoadDataColumns(unittest.TestCase):
 
-    def load(self, csv: str, target: str):
+    def load(self, csv: str, target: str, **kwargs):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, 'data.csv').write_text(csv)
             with patch.object(data_utils, '_RESOURCES_DIR', Path(directory)):
-                return load_data('data.csv', target)
+                return load_data('data.csv', target, **kwargs)
+
+    def logged(self, csv: str, **kwargs) -> str:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            self.load(csv, 'target', **kwargs)
+        return buffer.getvalue()
+
+    def test_plus_is_spelled_out_so_signed_names_stay_distinct(self):
+        X, y = self.load('bg-1:00,bg-0:00,bg+1:00,a + b\n1,2,3,4\n', 'bgplus1_00')
+        self.assertEqual(list(X.columns), ['bg_1_00', 'bg_0_00', 'a_plus_b'])
+
+    def test_drop_columns_are_not_features(self):
+        X, y = self.load('Id,a,target\n1,2,3\n', 'target', drop_columns=['Id'])
+        self.assertEqual(list(X.columns), ['a'])
+
+    def test_unknown_column_to_drop_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Columns to drop not found.*id'):
+            self.load('a,target\n1,2\n', 'target', drop_columns=['id'])
+
+    def test_target_cannot_be_dropped(self):
+        with self.assertRaisesRegex(ValueError, "target column 'target'"):
+            self.load('a,target\n1,2\n', 'target', drop_columns=['target'])
+
+    def test_rows_without_target_are_counted(self):
+        self.assertIn('Dropped 2 of 3 rows', self.logged('a,target\n1,2\n3,\n4,\n'))
+        self.assertNotIn('Dropped', self.logged('a,target\n1,2\n'))
+
+    def test_duplicate_features_are_reported_after_dropping_ids(self):
+        csv = 'Id,a,target\n1,5,1\n2,5,2\n3,6,3\n'
+        self.assertIn('1 rows', self.logged(csv, drop_columns=['Id']))
+        self.assertNotIn('same features', self.logged(csv))
+
+    def test_train_only_columns_are_dropped_and_reported(self):
+        rng = np.random.default_rng(0)
+        target = rng.normal(size=20)
+        train = pd.DataFrame({'Id': range(20), 'a': rng.normal(size=20), 'leak': target + rng.normal(0, 0.01, 20),
+                              'b': rng.normal(size=20), 'target': target})
+        test = pd.DataFrame({'b': [1.0, 2.0], 'extra': [0, 0], 'a': [3.0, 4.0], 'Id': [20, 21]})
+        buffer = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            train.to_csv(Path(directory, 'train.csv'), index=False)
+            test.to_csv(Path(directory, 'test.csv'), index=False)
+            with patch.object(data_utils, '_RESOURCES_DIR', Path(directory)), redirect_stdout(buffer):
+                X, y, X_test, test_dropped = load_train_test('train.csv', 'test.csv', 'target', drop_columns=['Id'])
+
+        self.assertEqual(list(X.columns), ['a', 'b'])
+        self.assertEqual(list(X_test.columns), ['a', 'b'])
+        self.assertEqual(test_dropped['Id'].tolist(), [20, 21])
+        self.assertEqual(len(y), 20)
+        self.assertIn('leak', buffer.getvalue())
+        self.assertIn('extra', buffer.getvalue())
 
     def test_leading_and_trailing_underscores_are_stripped(self):
         X, y = self.load(' Id,a b (%),target\n1,2,3\n', 'target')

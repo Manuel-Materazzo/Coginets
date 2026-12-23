@@ -22,7 +22,7 @@ log.header("Ensemble Training")
 
 with log.group("Setup"):
     log.info("Loading data...")
-    X, y = load_data('train.csv', 'SalePrice')
+    X, y = load_data('train.csv', 'SalePrice', drop_columns=['Id'])
     log.success("Data loaded")
 
     log.info("Saving data model...")
@@ -66,6 +66,7 @@ ensemble = WeightedEnsemble(members=[
 ])
 
 with log.group("Model Validation & Hyperparameter Tuning"):
+    log.info("Scores of tuned members are optimistic: they are tuned on the folds they are scored on")
     start = time.time()
     ensemble.validate_models_and_show_leaderboard(X, y)
     elapsed = time.time() - start

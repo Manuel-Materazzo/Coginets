@@ -22,7 +22,7 @@ log.header("Single Model Training")
 
 with log.group("Setup"):
     log.info("Loading data...")
-    X, y = load_data('train.csv', 'SalePrice')
+    X, y = load_data('train.csv', 'SalePrice', drop_columns=['Id'])
     log.success("Data loaded")
 
     log.info("Saving data model...")
@@ -48,6 +48,7 @@ with log.group("Hyperparameter Tuning"):
     log.result("Time elapsed", "{:.1f}s".format(elapsed))
 
 with log.group("Model Evaluation"):
+    log.info("Optimistic score: the parameters were tuned on these same folds")
     _, boost_rounds, _ = trainer.validate_model(X, y, log_level=1, params=optimized_params)
 
 with log.group("Full Training"):
