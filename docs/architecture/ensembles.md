@@ -26,6 +26,8 @@ flowchart TD
 
 For binary classification the combined probability becomes a label at 0.5, unless the metric is AUC, in which case probabilities are returned.
 
+A combiner is an object of its own: it is fitted on a table of predictions (one column per member) with the target, the metric and the objective, and knows nothing about trainers. The same combiners can therefore combine any out-of-fold predictions, not only an ensemble's.
+
 The weight search can optionally run in parallel, with the same trade-off as in [tuning](training-and-tuning.md#hyperparameter-optimizers).
 
 ## Rules

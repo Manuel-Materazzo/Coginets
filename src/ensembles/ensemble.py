@@ -1,10 +1,10 @@
 import copy
-from abc import abstractmethod
 from typing import TypedDict
 
 import numpy as np
 from pandas import DataFrame, Index, Series
 
+from src.ensembles.combiners import Combiner, cross_fitted_score
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.enums.optimization_direction import OptimizationDirection, get_metric_direction
@@ -25,7 +25,7 @@ LeaderboardEntry = TypedDict('LeaderboardEntry',
 
 class Ensemble(ModelInferenceWrapper):
     """
-    Base class of the ensembles, for regression and binary classification.
+    Members plus a combiner, for regression and binary classification.
 
     All members must share the same pipeline object: predict receives data transformed once, by that pipeline,
     and feeds it to every model.
@@ -38,7 +38,10 @@ class Ensemble(ModelInferenceWrapper):
     or probabilities when the metric is AUC.
     """
 
-    def __init__(self, members: list[EnsembleMember]):
+    def __init__(self, members: list[EnsembleMember], combiner: Combiner):
+        """
+        :param combiner: fitted on the members' out of fold predictions by validate_models_and_show_leaderboard.
+        """
         if len(members) == 0:
             raise ValueError("An ensemble needs at least one member")
         if any(member['trainer'].pipeline is not members[0]['trainer'].pipeline for member in members):
@@ -48,12 +51,12 @@ class Ensemble(ModelInferenceWrapper):
             raise ValueError("All ensemble members must have the same objective")
 
         self.members = members
+        self.combiner = combiner
         self.accuracy_metric: AccuracyMetric = members[0]['trainer'].metric
         self.objective: Objective = members[0]['trainer'].model_wrapper.get_objective()
         self.classes: np.ndarray | None = None
         self.leaderboard: DataFrame | None = None
         self.iterations: list[int] = []
-        self.weights: Series | None = None
         self.oof_predictions: DataFrame | None = None
         self.models: list[ModelWrapper] = []
         # cross-fitted score of the combination, set by validate_models_and_show_leaderboard
@@ -107,14 +110,8 @@ class Ensemble(ModelInferenceWrapper):
         """
         Scores each fold with a combiner fitted on the out of fold predictions of the other folds.
         """
-        scorer = self.members[0]['trainer']
-        scores = []
-        for fold in self._validation_folds:
-            held_out = y.index.isin(fold)
-            combined = self._fit_and_combine(self.oof_predictions[~held_out], y[~held_out],
-                                             self.oof_predictions[held_out])
-            scores.append(scorer.calculate_accuracy(self._to_metric_output(combined), y[held_out]))
-        return float(np.mean(scores))
+        return cross_fitted_score(self.combiner, self.oof_predictions, y, self._validation_folds,
+                                  self.accuracy_metric, self.objective, self.classes)
 
     def _get_validation_folds(self, X: DataFrame, y: Series) -> list[Index]:
         """
@@ -268,33 +265,32 @@ class Ensemble(ModelInferenceWrapper):
     def _member_column(self, index: int) -> str:
         return f"{self.members[index]['trainer'].get_model_name()}_{index}"
 
-    @abstractmethod
-    def _is_combiner_fitted(self) -> bool:
+    def show_weights(self) -> None:
         """
-        Whether the post validation callback has fitted what is needed to combine the members' predictions.
+        Shows what the combiner learned: the weights, or the meta-learner's coefficients.
         """
+        self.combiner.show()
 
-    @abstractmethod
+    def _is_combiner_fitted(self) -> bool:
+        return self.combiner.is_fitted()
+
     def _combine(self, predictions: DataFrame) -> np.ndarray:
         """
         Combines the members' predictions (one column per member) into a single array.
         :param predictions: values for regression, positive class probabilities for classification.
-        :return:
         """
+        return self.combiner.combine(predictions)
 
-    @abstractmethod
     def _fit_and_combine(self, fit_predictions: DataFrame, fit_y: Series, predictions: DataFrame) -> np.ndarray:
         """
-        Fits a new combiner on some out of fold predictions and combines other ones with it,
+        Fits a fresh combiner on some out of fold predictions and combines other ones with it,
         leaving the ensemble's own combiner untouched.
         """
+        return self.combiner.fresh().fit(fit_predictions, fit_y, self.accuracy_metric, self.objective,
+                                         self.classes).combine(predictions)
 
-    @abstractmethod
     def post_validation_callback(self, X: DataFrame, y: Series, oof_predictions: DataFrame):
         """
-        Callback when done validating.
-        :param oof_predictions:
-        :param X:
-        :param y:
-        :return:
+        Fits the combiner on the out of fold predictions, when done validating. Do not call manually.
         """
+        self.combiner.fit(oof_predictions, y, self.accuracy_metric, self.objective, self.classes)

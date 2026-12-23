@@ -51,6 +51,32 @@ class NoiseTrainer(AccurateCrossTrainer):
         return accuracy, iterations, comparisons
 
 
+class RecordingCombiner:
+    """
+    Wraps a combiner; its fresh copies record the rows they were fitted on and the rows they combine.
+    """
+
+    def __init__(self, inner, calls: list):
+        self.inner = inner
+        self.calls = calls
+        self.fit_rows = None
+
+    def fresh(self):
+        return RecordingCombiner(self.inner.fresh(), self.calls)
+
+    def fit(self, predictions, y, *args):
+        self.fit_rows = y.index
+        self.inner.fit(predictions, y, *args)
+        return self
+
+    def combine(self, predictions):
+        self.calls.append((self.fit_rows, predictions.index))
+        return self.inner.combine(predictions)
+
+    def is_fitted(self):
+        return self.inner.is_fitted()
+
+
 def make_ensemble(ensemble_class: type, X: DataFrame, model_class: type = XGBRegressorWrapper,
                   depths: tuple = (1, 4), trainer_class: type = AccurateCrossTrainer, **kwargs):
     pipeline = NumericPipeline(X)
@@ -116,15 +142,16 @@ class TestEnsembleBehaviour(unittest.TestCase):
             ensemble, _ = make_ensemble(WeightedEnsemble, X, XGBClassifierWrapper, metric=metric)
             scores = []
             ensemble.validate_models_and_show_leaderboard(X, y)
-            objective = ensemble._objective
+            combiner = ensemble.combiner
+            objective = combiner._objective
 
             def recording_objective(*args, **kwargs):
                 scores.append(objective(*args, **kwargs))
                 return scores[-1]
 
             # records the final search only, not the per fold ones
-            ensemble._objective = recording_objective
-            ensemble._optimize_weights(ensemble.oof_predictions, y)
+            combiner._objective = recording_objective
+            combiner.fit(ensemble.oof_predictions, y, metric, ensemble.objective, ensemble.classes)
             combined = ensemble._combine(ensemble.oof_predictions)
             score = ensemble.members[0]['trainer'].calculate_accuracy(ensemble._to_metric_output(combined), y)
 
@@ -281,12 +308,7 @@ class TestEnsembleBehaviour(unittest.TestCase):
         for ensemble_class in ENSEMBLES:
             ensemble, _ = make_ensemble(ensemble_class, X)
             calls = []
-
-            def recording(fit_predictions, fit_y, predictions, original=ensemble._fit_and_combine):
-                calls.append((fit_y.index, predictions.index))
-                return original(fit_predictions, fit_y, predictions)
-
-            ensemble._fit_and_combine = recording
+            ensemble.combiner = RecordingCombiner(ensemble.combiner, calls)
             ensemble.validate_models_and_show_leaderboard(X, y)
 
             for fitted_rows, scored_rows in calls:
