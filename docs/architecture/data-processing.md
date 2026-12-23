@@ -49,6 +49,18 @@ Three pipelines ship:
 
 **Native category columns** are pandas category columns with the categories seen when the pipeline was fitted ([ADR 0011](../adr/0011-native-categoricals-follow-pipeline-dtype.md)). XGBoost, LightGBM, CatBoost and histogram gradient boosting split on them directly; TabNet refuses them.
 
+## Fold-safe encoders
+
+Encoders that learn statistics across rows go in the pipeline, which each fold fits on its own training rows. Each outputs only its new columns, so it is used as an extra branch of a column transformer next to the usual steps:
+
+| Encoder | Output | Rows it hasn't seen |
+|---|---|---|
+| Count | Per column, how many fitting rows have the row's value | Unseen or missing values get 0 |
+| Frequency | Per column, the share of fitting rows (with a value) that have it | Unseen or missing values get 0 |
+| Group aggregates | Per group of one or more columns, statistics of value columns (mean and standard deviation by default), and how many group standard deviations each row's value is from its group mean | Unseen groups get missing statistics; a group with a zero or undefined standard deviation gives a missing z-score |
+
+Target encoding needs no encoder of its own: scikit-learn's `TargetEncoder` works as a pipeline branch, because the pipeline receives the target of each fold's training rows, and it cross-fits within them as well. For example, a branch `('target', TargetEncoder(target_type='continuous'), ['city'])` replaces each city with a smoothed mean of the training target.
+
 ## Optional feature helpers
 
 Not used by the bundled scripts.
