@@ -12,7 +12,6 @@ from src.enums.accuracy_metric import AccuracyMetric
 from src.models.eval_metric import add_eval_metric, split_eval_metric, with_default_seed
 from src.models.model_wrapper import ModelWrapper
 
-_MAX_ITERATIONS = 2000
 _HIGHER_IS_BETTER = {AccuracyMetric.AUC, AccuracyMetric.Accuracy, AccuracyMetric.QWK}
 
 
@@ -21,8 +20,11 @@ class HGBBaseWrapper(ModelWrapper):
     # validation history of the last early-stopped training, in the shape get_loss() returns
     _loss_history: dict | None = None
 
-    def __init__(self, early_stopping_rounds=10, permutation_importance_repeats=10):
-        super().__init__(early_stopping_rounds=early_stopping_rounds)
+    _default_learning_rate = 0.1
+
+    def __init__(self, early_stopping_rounds: int = 100, permutation_importance_repeats=10,
+                 max_rounds: int | None = None):
+        super().__init__(early_stopping_rounds=early_stopping_rounds, max_rounds=max_rounds)
         self.permutation_importance_repeats = permutation_importance_repeats
         # permutation importances are expensive: computed on demand from the stored (X, y) and then cached
         self.importances = None
@@ -119,10 +121,11 @@ class HGBBaseWrapper(ModelWrapper):
         """
         higher_is_better = metric in _HIGHER_IS_BETTER
         patience = max(self.early_stopping_rounds, 1)
+        max_rounds = self.get_max_rounds(params)
         model = self.get_base_model(0, {**params, 'warm_start': True})
         target = 0
         while True:
-            target = min(max(2 * target, 100), _MAX_ITERATIONS)
+            target = min(max(2 * target, 100), max_rounds)
             model.set_params(max_iter=target)
             model.fit(train_X, train_y)
 
@@ -133,7 +136,7 @@ class HGBBaseWrapper(ModelWrapper):
                     best = index
                 elif index - best >= patience:
                     return history, best + 1
-            if target == _MAX_ITERATIONS:
+            if target == max_rounds:
                 return history, best + 1
 
     @staticmethod
@@ -176,7 +179,7 @@ class HGBBaseWrapper(ModelWrapper):
     def _search_internal_holdout(self, train_X, train_y, params: dict) -> tuple[list[float], int]:
         model = self._get_model_class()(**{
             **with_default_seed(params),
-            'max_iter': _MAX_ITERATIONS,
+            'max_iter': self.get_max_rounds(params),
             'early_stopping': True,
             'n_iter_no_change': self.early_stopping_rounds,
         })

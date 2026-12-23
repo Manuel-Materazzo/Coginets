@@ -8,10 +8,10 @@ Each has a regression and a classification variant.
 
 | Family | Early stopping judged on | Default patience | Notes |
 |---|---|---|---|
-| XGBoost | The trainer's validation split | 10 rounds | |
-| LightGBM | The trainer's validation split | 10 rounds | |
-| CatBoost | The trainer's validation split | 10 rounds | |
-| Histogram gradient boosting (scikit-learn) | The trainer's validation split | 10 rounds | The validation rows only choose the round count; the model is then fitted on the training rows alone, for that many rounds. Without validation rows it falls back to an internal holdout. Importance is computed by permutation, only when asked. |
+| XGBoost | The trainer's validation split | 100 rounds | |
+| LightGBM | The trainer's validation split | 100 rounds | |
+| CatBoost | The trainer's validation split | 100 rounds | |
+| Histogram gradient boosting (scikit-learn) | The trainer's validation split | 100 rounds | The validation rows only choose the round count; the model is then fitted on the training rows alone, for that many rounds. Without validation rows it falls back to an internal holdout. Importance is computed by permutation, only when asked. |
 | TabNet (neural network, PyTorch) | The trainer's validation split | 20 epochs | Learning rate is nested inside its optimizer settings. The regressor standardizes the target with statistics of the training rows and reports predictions and loss history in the original scale. |
 
 ## Contract
@@ -22,7 +22,7 @@ Each has a regression and a classification variant.
 | Starting parameters | A sensible baseline; optimizers begin there. |
 | Search spaces | A stepwise grid and a probabilistic space. |
 | Set early stopping metric | Returns a new parameter set that makes early stopping watch a given metric (`with_eval_metric`). The training loss is unchanged. |
-| Train with early stopping | Stops when the watched validation metric stops improving, capped at 2000 rounds. |
+| Train with early stopping | Stops when the watched validation metric stops improving. The round cap is the wrapper's `max_rounds` when given, otherwise max(2000, 200 / learning rate) rounds, using the library's default rate when the parameters set none (XGBoost 0.3, LightGBM and HGB 0.1, CatBoost 0.03): 6667 rounds at the usual final rate of 0.03. TabNet is capped at `max_rounds` or 2000 epochs. |
 | Train for N rounds | Trains on everything given, with no holdout. |
 | Best round count | Always a count of rounds to train (at least one); after a fixed-length training it is exactly N. |
 | Set learning rate | Returns a new parameter set, placed where the library expects it. |

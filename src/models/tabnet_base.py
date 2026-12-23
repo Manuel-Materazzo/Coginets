@@ -14,8 +14,8 @@ from src.models.overrides.to_numpy import to_numpy
 
 class TabNetBaseWrapper(ModelWrapper):
 
-    def __init__(self, early_stopping_rounds=20):
-        super().__init__(early_stopping_rounds=early_stopping_rounds)
+    def __init__(self, early_stopping_rounds: int = 20, max_rounds: int | None = None):
+        super().__init__(early_stopping_rounds=early_stopping_rounds, max_rounds=max_rounds)
 
     @abstractmethod
     def _get_model_class(self):
@@ -117,7 +117,7 @@ class TabNetBaseWrapper(ModelWrapper):
         self._fit_target(train_y)
         eval_metric = (params or {}).get('eval_metric') or self._get_eval_metric(train_y, (params or {}).get(EVAL_METRIC_KEY))
         self._train(train_X, train_y,
-                    max_epochs=2000,
+                    max_epochs=self.max_rounds or 2000,
                     eval_set=[(to_numpy(validation_X), self._prepare_target(validation_y))],
                     eval_name=['valid'],
                     eval_metric=[eval_metric] if isinstance(eval_metric, str) else eval_metric)

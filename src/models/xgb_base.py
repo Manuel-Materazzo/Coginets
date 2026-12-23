@@ -12,8 +12,10 @@ from src.models.model_wrapper import ModelWrapper
 
 class XGBBaseWrapper(ModelWrapper):
 
-    def __init__(self, early_stopping_rounds=10):
-        super().__init__(early_stopping_rounds=early_stopping_rounds)
+    _default_learning_rate = 0.3
+
+    def __init__(self, early_stopping_rounds: int = 100, max_rounds: int | None = None):
+        super().__init__(early_stopping_rounds=early_stopping_rounds, max_rounds=max_rounds)
 
     @abstractmethod
     def _get_model_class(self):
@@ -93,7 +95,7 @@ class XGBBaseWrapper(ModelWrapper):
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
         self._fitted_iterations = None
         params, metric = split_eval_metric(params)
-        params = {**with_default_seed(params, ('seed',)), 'n_estimators': 2000, 'early_stopping_rounds': self.early_stopping_rounds}
+        params = {**with_default_seed(params, ('seed',)), 'n_estimators': self.get_max_rounds(params), 'early_stopping_rounds': self.early_stopping_rounds}
         if metric is not None and not any(key in params for key in ('eval_metric',)):
             name = self._eval_metric_name(metric, train_y)
             if name is not None:

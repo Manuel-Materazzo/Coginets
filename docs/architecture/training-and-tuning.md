@@ -31,7 +31,7 @@ For time series without a suitable splitter, a helper cuts each series into cont
 
 ## Results
 
-The pipeline is fitted on the training rows of each fold only, and receives their target, so supervised encodings stay out of the validation rows. When training with early stopping or a fixed round count, the wrapper is first told the trainer's metric, so that it can watch it while stopping.
+The pipeline is fitted on the training rows of each fold only, and receives their target, so supervised encodings stay out of the validation rows. When training with early stopping or a fixed round count, the wrapper is first told the trainer's metric, so that it can watch it while stopping. Early stopping waits 100 rounds without improvement by default, and its round cap grows as the learning rate shrinks ([model wrappers](model-wrappers.md#contract)).
 
 Cross-validation returns the mean score, the mean best round count (rounded down) and, on request, the out-of-fold predictions. The final model is then refitted on all rows for that many rounds.
 

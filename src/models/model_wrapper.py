@@ -1,3 +1,4 @@
+import math
 from abc import abstractmethod
 from typing import Any
 
@@ -14,11 +15,30 @@ class ModelWrapper(ModelInferenceWrapper):
     Interface for wrapping a Model in order to standardize methods and properties names
     """
 
-    def __init__(self, early_stopping_rounds=10):
+    # learning rate the library uses when the params set none, for the round cap
+    _default_learning_rate: float = 0.1
+
+    def __init__(self, early_stopping_rounds: int = 100, max_rounds: int | None = None):
+        """
+        :param early_stopping_rounds: rounds without improvement before early stopping ends a training.
+        :param max_rounds: most rounds an early-stopped training may grow. None scales it with the learning rate,
+            see get_max_rounds.
+        """
         self.model = None
         self.early_stopping_rounds = early_stopping_rounds
+        self.max_rounds = max_rounds
         # rounds requested by the last fit(); None when the last training used early stopping
         self._fitted_iterations: int | None = None
+
+    def get_max_rounds(self, params: dict | None) -> int:
+        """
+        Returns the most rounds an early-stopped training may grow: max_rounds when given, otherwise
+        max(2000, ceil(200 / learning rate)), so that low learning rates have room to converge.
+        """
+        if self.max_rounds is not None:
+            return self.max_rounds
+        learning_rate = (params or {}).get('learning_rate') or self._default_learning_rate
+        return max(2000, math.ceil(200 / learning_rate))
 
     def with_learning_rate(self, params: dict, learning_rate: float) -> dict:
         """
