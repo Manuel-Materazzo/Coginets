@@ -67,16 +67,25 @@ class StackedEnsemble(Ensemble):
         :param y:
         :return:
         """
+        self.meta_learner = self._fit_meta_learner(oof_predictions, y)
+
+    def _fit_meta_learner(self, predictions: DataFrame, y: Series) -> Ridge | LogisticRegression:
         if self.objective == Objective.CLASSIFICATION:
-            self.meta_learner = LogisticRegression(random_state=0, max_iter=self.trials or 1000)
+            meta_learner = LogisticRegression(random_state=0, max_iter=self.trials or 1000)
         else:
-            self.meta_learner = Ridge(alpha=0.1, random_state=0, max_iter=self.trials)
-        self.meta_learner.fit(oof_predictions, y)
+            meta_learner = Ridge(alpha=0.1, random_state=0, max_iter=self.trials)
+        return meta_learner.fit(predictions, y)
 
     def _is_combiner_fitted(self) -> bool:
         return self.meta_learner is not None
 
     def _combine(self, predictions: DataFrame) -> np.ndarray:
+        return self._apply_meta_learner(self.meta_learner, predictions)
+
+    def _fit_and_combine(self, fit_predictions: DataFrame, fit_y: Series, predictions: DataFrame) -> np.ndarray:
+        return self._apply_meta_learner(self._fit_meta_learner(fit_predictions, fit_y), predictions)
+
+    def _apply_meta_learner(self, meta_learner: Ridge | LogisticRegression, predictions: DataFrame) -> np.ndarray:
         if self.objective == Objective.CLASSIFICATION:
-            return self.meta_learner.predict_proba(predictions)[:, 1]
-        return self.meta_learner.predict(predictions)
+            return meta_learner.predict_proba(predictions)[:, 1]
+        return meta_learner.predict(predictions)

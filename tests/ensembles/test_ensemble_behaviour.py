@@ -17,6 +17,7 @@ from src.models.xgb_classifier import XGBClassifierWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
 from src.pipelines.dt_pipeline import DTPipeline
 from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
+from src.trainers.cached_accurate_cross_trainer import CachedAccurateCrossTrainer
 from src.trainers.simple_trainer import SimpleTrainer
 
 ENSEMBLES = [WeightedEnsemble, StackedEnsemble]
@@ -36,6 +37,18 @@ def make_data(rows: int = 120, classes: int | None = None) -> tuple[DataFrame, S
         return X, Series(signal, name='target')
     ranks = signal.rank(method='first').astype(int) - 1
     return X, Series(ranks * classes // rows, name='target')
+
+
+class NoiseTrainer(AccurateCrossTrainer):
+    """
+    Its out of fold predictions are pure noise, unrelated to the target.
+    """
+
+    def validate_model(self, X, y, *args, **kwargs):
+        accuracy, iterations, comparisons = super().validate_model(X, y, *args, **kwargs)
+        column = 'probabilities' if 'probabilities' in comparisons else 'predictions'
+        comparisons[column] = np.random.default_rng(1).uniform(size=len(comparisons))
+        return accuracy, iterations, comparisons
 
 
 def make_ensemble(ensemble_class: type, X: DataFrame, model_class: type = XGBRegressorWrapper,
@@ -102,14 +115,16 @@ class TestEnsembleBehaviour(unittest.TestCase):
             X, y = make_data(classes=2)
             ensemble, _ = make_ensemble(WeightedEnsemble, X, XGBClassifierWrapper, metric=metric)
             scores = []
+            ensemble.validate_models_and_show_leaderboard(X, y)
             objective = ensemble._objective
 
             def recording_objective(*args, **kwargs):
                 scores.append(objective(*args, **kwargs))
                 return scores[-1]
 
+            # records the final search only, not the per fold ones
             ensemble._objective = recording_objective
-            ensemble.validate_models_and_show_leaderboard(X, y)
+            ensemble._optimize_weights(ensemble.oof_predictions, y)
             combined = ensemble._combine(ensemble.oof_predictions)
             score = ensemble.members[0]['trainer'].calculate_accuracy(ensemble._to_metric_output(combined), y)
 
@@ -238,6 +253,92 @@ class TestEnsembleBehaviour(unittest.TestCase):
 
             self.assertEqual(from_study.called, distributed)
             self.assertEqual(study.optimize.call_args.kwargs['n_jobs'], n_jobs)
+
+    def test_returns_the_cross_fitted_ensemble_score(self):
+        for model_class, classes, metric in ((XGBRegressorWrapper, None, AccuracyMetric.MAE),
+                                             (XGBClassifierWrapper, 2, AccuracyMetric.AUC),
+                                             (XGBClassifierWrapper, 2, AccuracyMetric.Accuracy)):
+            X, y = make_data(classes=classes)
+            for ensemble_class in ENSEMBLES:
+                ensemble, _ = make_ensemble(ensemble_class, X, model_class, metric=metric)
+                score = ensemble.validate_models_and_show_leaderboard(X, y)
+
+                trainer = ensemble.members[0]['trainer']
+                expected = []
+                for _, val_X, _, val_y in trainer._get_splits(X, y):
+                    held_out = X.index.isin(val_X.index)
+                    combined = ensemble._fit_and_combine(ensemble.oof_predictions[~held_out], y[~held_out],
+                                                         ensemble.oof_predictions[held_out])
+                    expected.append(trainer.calculate_accuracy(ensemble._to_metric_output(combined), y[held_out]))
+
+                self.assertEqual(len(expected), 3)
+                self.assertAlmostEqual(score, np.mean(expected))
+                self.assertEqual(score, ensemble.score)
+                self.assertNotAlmostEqual(score, ensemble.leaderboard['accuracy'].mean(), places=6)
+
+    def test_each_fold_is_scored_by_a_combiner_that_did_not_see_it(self):
+        X, y = make_data()
+        for ensemble_class in ENSEMBLES:
+            ensemble, _ = make_ensemble(ensemble_class, X)
+            calls = []
+
+            def recording(fit_predictions, fit_y, predictions, original=ensemble._fit_and_combine):
+                calls.append((fit_y.index, predictions.index))
+                return original(fit_predictions, fit_y, predictions)
+
+            ensemble._fit_and_combine = recording
+            ensemble.validate_models_and_show_leaderboard(X, y)
+
+            for fitted_rows, scored_rows in calls:
+                self.assertEqual(len(fitted_rows.intersection(scored_rows)), 0)
+                self.assertEqual(len(fitted_rows) + len(scored_rows), len(y))
+            self.assertEqual(sorted(row for _, scored in calls for row in scored), list(y.index))
+
+    def test_weights_sum_to_one(self):
+        X, y = make_data()
+        ensemble, _ = make_ensemble(WeightedEnsemble, X, depths=(1, 2, 4))
+        ensemble.validate_models_and_show_leaderboard(X, y)
+
+        self.assertAlmostEqual(ensemble.weights.sum(), 1.0)
+
+    def test_a_meaningless_member_barely_counts(self):
+        for model_class, classes in ((XGBRegressorWrapper, None), (XGBClassifierWrapper, 2)):
+            X, y = make_data(rows=300, classes=classes)
+            for ensemble_class in ENSEMBLES:
+                pipeline = NumericPipeline(X)
+                members = [{'trainer': trainer_class(pipeline, model_class(early_stopping_rounds=3), n_splits=3),
+                            'params': {'max_depth': 2, 'learning_rate': 0.3}, 'optimizer': None}
+                           for trainer_class in (AccurateCrossTrainer, NoiseTrainer)]
+                ensemble = ensemble_class(members=members)
+                if ensemble_class is WeightedEnsemble:
+                    ensemble.trials = 100
+                ensemble.validate_models_and_show_leaderboard(X, y)
+
+                if ensemble_class is WeightedEnsemble:
+                    self.assertLess(ensemble.weights.iloc[1], 0.05)
+                else:
+                    real, noise = np.abs(np.ravel(ensemble.meta_learner.coef_))
+                    self.assertLess(noise, 0.2 * real)
+
+    def test_members_with_different_folds_are_rejected(self):
+        X, y = make_data()
+        X['group'] = np.arange(len(X)) % 10
+        for other in ({'n_splits': 2}, {'n_splits': 3, 'grouping_columns': ['group']}):
+            ensemble, pipeline = make_ensemble(WeightedEnsemble, X)
+            ensemble.members[1]['trainer'] = AccurateCrossTrainer(pipeline, XGBRegressorWrapper(), **other)
+
+            with mock.patch.object(AccurateCrossTrainer, 'validate_model') as validate_model, \
+                    self.assertRaisesRegex(ValueError, 'same validation folds'):
+                ensemble.validate_models_and_show_leaderboard(X, y)
+            validate_model.assert_not_called()
+
+    def test_cached_and_plain_trainers_with_the_same_folds_can_be_mixed(self):
+        X, y = make_data()
+        ensemble, pipeline = make_ensemble(WeightedEnsemble, X)
+        ensemble.members[1]['trainer'] = CachedAccurateCrossTrainer(pipeline, XGBRegressorWrapper(), X, y,
+                                                                    n_splits=3)
+
+        self.assertGreater(ensemble.validate_models_and_show_leaderboard(X, y), 0)
 
     def test_members_must_share_the_pipeline(self):
         X, _ = make_data()

@@ -12,7 +12,9 @@ from src.utils.logger import log
 
 class WeightedEnsemble(Ensemble):
     """
-    Combines the members with a weighted average, with weights optimized on their out of fold predictions.
+    Combines the members with a weighted average, with weights (summing to 1) optimized on their out of fold
+    predictions. The search is seeded and runs self.trials trials, once on all rows and once per fold
+    for the cross-fitted score.
     All members must share the same pipeline object (see Ensemble).
     """
 
@@ -24,7 +26,7 @@ class WeightedEnsemble(Ensemble):
         """
         super().__init__(members)
         self.distributed = distributed
-        self.trials = 4000
+        self.trials = 1000
 
     def post_validation_callback(self, X: DataFrame, y: Series, oof_predictions: DataFrame):
         """
@@ -54,19 +56,24 @@ class WeightedEnsemble(Ensemble):
 
     def _optimize_weights(self, oof_predictions: DataFrame, y: Series):
         """
-        Calculates the ensemble weights that score best on the out of fold predictions.
+        Stores the ensemble weights that score best on the out of fold predictions.
         :param oof_predictions: one column per member, with the same row order as y.
         :param y:
         :return:
         """
+        self.weights: Series = self._search_weights(oof_predictions, y)
 
-        # extract arrays from predictions dataframe
-        model_names = oof_predictions.columns
-        predictions_array = [oof_predictions[col].values for col in model_names]
+    def _search_weights(self, predictions: DataFrame, y: Series) -> Series:
+        """
+        Returns the best weights found for these predictions, normalized to sum to 1.
+        """
+        model_names = predictions.columns
+        if len(model_names) == 1:
+            return Series(1.0, index=model_names)
 
-        # optimize weights to maximize prediction accuracy
-        raw_weights = self._optuna_weight_study(y, predictions_array)
-        self.weights: Series = Series(raw_weights, index=model_names)
+        predictions_array = [predictions[col].values for col in model_names]
+        weights = np.array(self._optuna_weight_study(y, predictions_array), dtype=float)
+        return Series(weights / weights.sum(), index=model_names)
 
     def _optuna_weight_study(self, real_values: Series, predictions_array: list) -> list:
         """
@@ -85,6 +92,11 @@ class WeightedEnsemble(Ensemble):
             import optuna_distributed
             optuna_distributed.config.disable_logging()
             study = optuna_distributed.from_study(study)
+        # start from the equal weights and from each member alone
+        members = range(len(predictions_array))
+        study.enqueue_trial({f"weight{n}": 1.0 for n in members})
+        for best in members:
+            study.enqueue_trial({f"weight{n}": 1.0 if n == best else 1e-14 for n in members})
         # define an objective and start the study
         objective_partial = partial(self._objective, real_values=real_values, predictions_array=predictions_array)
         study.optimize(objective_partial, n_trials=self.trials,
@@ -114,3 +126,7 @@ class WeightedEnsemble(Ensemble):
 
     def _combine(self, predictions: DataFrame) -> np.ndarray:
         return np.average(predictions.to_numpy(), axis=1, weights=self.weights)
+
+    def _fit_and_combine(self, fit_predictions: DataFrame, fit_y: Series, predictions: DataFrame) -> np.ndarray:
+        weights = self._search_weights(fit_predictions, fit_y)
+        return np.average(predictions.to_numpy(), axis=1, weights=weights)

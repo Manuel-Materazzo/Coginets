@@ -3,7 +3,7 @@ from abc import abstractmethod
 from typing import TypedDict
 
 import numpy as np
-from pandas import DataFrame, Series
+from pandas import DataFrame, Index, Series
 
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
@@ -29,6 +29,9 @@ class Ensemble(ModelInferenceWrapper):
     All members must share the same pipeline object: predict receives data transformed once, by that pipeline,
     and feeds it to every model.
 
+    All members must use the same validation folds. The ensemble is scored by cross-fitting its combiner over
+    those folds (see validate_models_and_show_leaderboard).
+
     The metric is the one of the first member's trainer. For binary classification the members are combined
     through their positive class probabilities, and predict returns labels (threshold 0.5),
     or probabilities when the metric is AUC.
@@ -52,6 +55,9 @@ class Ensemble(ModelInferenceWrapper):
         self.weights: Series | None = None
         self.oof_predictions: DataFrame | None = None
         self.models: list[ModelWrapper] = []
+        # cross-fitted score of the combination, set by validate_models_and_show_leaderboard
+        self.score: float | None = None
+        self._validation_folds: list[Index] = []
         self._data_fingerprint: tuple | None = None
 
     def get_direction(self) -> OptimizationDirection:
@@ -63,11 +69,17 @@ class Ensemble(ModelInferenceWrapper):
     def validate_models_and_show_leaderboard(self, X: DataFrame, y: Series) -> float:
         """
         Trains each model of the ensemble and optimizes params if needed.
-        Computes an individual model leaderboard, and returns the mean accuracy value across all models.
-        The results are reused as long as the method is called with the same data.
+        Computes an individual model leaderboard, fits the combiner on all out of fold predictions,
+        and returns the cross-fitted score of the ensemble: for each fold, a combiner fitted on the out of fold
+        predictions of the other folds scores that fold; the fold scores are averaged, like the members' ones.
+        The score is also stored in self.score. It is still optimistic when members were tuned on these folds.
+
+        The members' results are reused as long as the method is called with the same data.
         :param X:
         :param y: must have a unique index.
-        :return:
+        :return: the cross-fitted ensemble score, in the ensemble metric.
+        :raises ValueError: if the members don't use the same validation folds, or the folds don't cover
+            every row exactly once.
         """
         fingerprint = data_fingerprint(X, y)
         if self.leaderboard is None or fingerprint != self._data_fingerprint:
@@ -82,8 +94,51 @@ class Ensemble(ModelInferenceWrapper):
         # do the callback, in order to execute whatever post-processing is needed by child classes
         self.post_validation_callback(X, y, self.oof_predictions)
 
-        # return mean accuracy
-        return np.mean(self.leaderboard['accuracy'])
+        self.score = self._cross_fitted_score(y)
+        # the leaderboard is sorted best first
+        log.result("Best single member", self.leaderboard['accuracy'].iloc[0])
+        log.result("Mean of members", np.mean(self.leaderboard['accuracy']))
+        log.result("Ensemble (cross-fitted) {}".format(self.accuracy_metric.value), self.score)
+
+        return self.score
+
+    def _cross_fitted_score(self, y: Series) -> float:
+        """
+        Scores each fold with a combiner fitted on the out of fold predictions of the other folds.
+        """
+        scorer = self.members[0]['trainer']
+        scores = []
+        for fold in self._validation_folds:
+            held_out = y.index.isin(fold)
+            combined = self._fit_and_combine(self.oof_predictions[~held_out], y[~held_out],
+                                             self.oof_predictions[held_out])
+            scores.append(scorer.calculate_accuracy(self._to_metric_output(combined), y[held_out]))
+        return float(np.mean(scores))
+
+    def _get_validation_folds(self, X: DataFrame, y: Series) -> list[Index]:
+        """
+        Returns the row labels of every validation fold, after checking that all members use the same ones
+        and that they cover every row exactly once.
+        """
+        reference: list[Index] = []
+        for i, member in enumerate(self.members):
+            trainer = member['trainer']
+            name = trainer.get_model_name()
+            if not hasattr(trainer, '_get_splits'):
+                raise ValueError(f"{name} has no validation folds: ensembles need cross-validation trainers")
+            folds = [val_y.index for _, _, _, val_y in trainer._get_splits(X, y)]
+            rows = [row for fold in folds for row in fold]
+            if len(rows) != len(y) or set(rows) != set(y.index):
+                raise ValueError(f"The validation folds of member {i} ({name}) don't cover every row exactly once: "
+                                 "ensembles need such cross-validation trainers, and cached trainers need "
+                                 "the data they were created with")
+            if i == 0:
+                reference = folds
+            elif {frozenset(fold) for fold in folds} != {frozenset(fold) for fold in reference}:
+                raise ValueError(f"Member {i} ({name}) doesn't use the same validation folds as member 0: "
+                                 "give all members the same splits (number of folds, grouping columns, "
+                                 "splitter and seed)")
+        return reference
 
     def _validate_members(self, X: DataFrame, y: Series):
         """
@@ -100,6 +155,9 @@ class Ensemble(ModelInferenceWrapper):
             self.classes = classes
 
         self.leaderboard = None
+        self.score = None
+        # checked before any tuning or training, to fail early
+        self._validation_folds = self._get_validation_folds(X, y)
         leaderboard_list: list[LeaderboardEntry] = []
         iterations_list: list[int] = []
         oof_predictions = DataFrame(index=y.index)
@@ -222,6 +280,13 @@ class Ensemble(ModelInferenceWrapper):
         Combines the members' predictions (one column per member) into a single array.
         :param predictions: values for regression, positive class probabilities for classification.
         :return:
+        """
+
+    @abstractmethod
+    def _fit_and_combine(self, fit_predictions: DataFrame, fit_y: Series, predictions: DataFrame) -> np.ndarray:
+        """
+        Fits a new combiner on some out of fold predictions and combines other ones with it,
+        leaving the ensemble's own combiner untouched.
         """
 
     @abstractmethod
