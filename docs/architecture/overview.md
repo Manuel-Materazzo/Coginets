@@ -63,7 +63,7 @@ flowchart LR
 
 ### Train an ensemble (the second script)
 
-Same start and end. In the middle, each member is tuned (if it has no fixed parameters) and cross-validated, the combiner is fitted on the out-of-fold predictions, and every member is refitted on all rows. See [Ensembles](ensembles.md).
+Same start and end. In the middle, each member is tuned (if it has no fixed parameters) and cross-validated, keeping its fold models, and the combiner is fitted on the out-of-fold predictions. The saved model is the inference-only ensemble model: each member's averaged fold models and the combiner. See [Ensembles](ensembles.md).
 
 ### Predict
 

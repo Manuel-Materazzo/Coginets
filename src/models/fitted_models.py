@@ -2,9 +2,13 @@
 Final models that predict from raw rows: each fold model keeps the pipeline fitted on its own training rows, so the
 transformation always matches what its models were trained on.
 """
+import hashlib
+import pickle
+
 import numpy as np
 from pandas import DataFrame
 
+from src.ensembles.combiners import Combiner
 from src.enums.objective import Objective
 from src.models.model_inference_wrapper import ModelInferenceWrapper
 from src.models.model_wrapper import ModelWrapper
@@ -90,6 +94,64 @@ class FoldAveragedModel(ModelInferenceWrapper):
         return to_metric_output(self.predict_values(X), self.metric, self.objective, self.classes)
 
     def predict_proba(self, X: DataFrame) -> np.ndarray:
+        if self.objective != Objective.CLASSIFICATION:
+            raise NotImplementedError("predict_proba is only available for classification")
+        return self.predict_values(X)
+
+
+class EnsembleModel(ModelInferenceWrapper):
+    """
+    The members' final models and a fitted combiner, for inference only: it holds no trainers and no training rows.
+    Members may have pipelines of their own. Fold pipelines that pickle to the same bytes (fitted on the same rows the
+    same way) transform each request once.
+    """
+
+    takes_raw_rows = True
+
+    def __init__(self, members: list[FoldAveragedModel], names: list[str], combiner: Combiner, metric: Metric,
+                 objective: Objective, classes: np.ndarray | None):
+        """
+        :param names: one per member: the prediction columns the combiner was fitted on.
+        :param combiner: fitted.
+        :param classes: sorted class labels of the training target (classification only).
+        """
+        if len(members) != len(names):
+            raise ValueError("An ensemble model needs one name per member")
+        self.members = members
+        self.names = list(names)
+        self.combiner = combiner
+        self.metric = metric
+        self.objective = objective
+        self.classes = classes
+        self._digests = [[hashlib.sha256(pickle.dumps(fold.pipeline)).hexdigest() for fold in member.folds]
+                         for member in members]
+
+    def predict_values(self, X: DataFrame) -> np.ndarray:
+        """
+        The combined regression values, or positive class probabilities.
+        """
+        transformed: dict[str, DataFrame] = {}
+        columns = {}
+        for name, member, digests in zip(self.names, self.members, self._digests):
+            outputs = []
+            for fold, digest in zip(member.folds, digests):
+                if digest not in transformed:
+                    transformed[digest] = fold.transform(X)
+                outputs.append(fold.output(transformed[digest]))
+            columns[name] = np.mean(outputs, axis=0)
+        return self.combiner.combine(DataFrame(columns, index=X.index))
+
+    def predict(self, X: DataFrame) -> np.ndarray:
+        """
+        :return: values for regression; for binary classification labels, or probabilities if the metric judges
+            probabilities (AUC, log loss).
+        """
+        return to_metric_output(self.predict_values(X), self.metric, self.objective, self.classes)
+
+    def predict_proba(self, X: DataFrame) -> np.ndarray:
+        """
+        The positive class probability (binary classification only).
+        """
         if self.objective != Objective.CLASSIFICATION:
             raise NotImplementedError("predict_proba is only available for classification")
         return self.predict_values(X)

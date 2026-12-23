@@ -75,18 +75,16 @@ with log.group("Model Validation & Hyperparameter Tuning"):
 with log.group("Ensemble Weights"):
     ensemble.show_weights()
 
-with log.group("Full Ensemble Training"):
-    ensemble.train(X, y)
-    log.success("Ensemble trained")
+with log.group("Final Ensemble Model"):
+    # inference only: the members' fold models and the combiner, taking raw rows
+    ensemble_model = ensemble.train(X, y)
+    log.success("Ensemble model built")
 
 with log.group("Saving Artifacts"):
     preprocessor.save_preprocessor()
     log.success("Preprocessor saved")
 
-    pipeline.save_pipeline()
-    log.success("Pipeline saved")
-
-    save_model(ensemble)
+    save_model(ensemble_model)
     log.success("Model saved")
 
     save_manifest()

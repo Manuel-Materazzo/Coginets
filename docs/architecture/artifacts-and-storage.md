@@ -8,8 +8,8 @@ The only persistent state is one folder on the file system. Its location is conf
 |---|---|
 | `data-model.json` | Input schema: column names and types |
 | `preprocessor.pkl` | Preprocessor |
-| `model.pkl` | The final model, which takes raw rows and carries its fitted pipelines ([ADR 0010](../adr/0010-saved-models-take-raw-rows.md)), or an ensemble |
-| `pipeline.pkl` | Only in bundles whose model takes transformed rows (saved before ADR 0010, and ensembles for now): the fitted transformation pipeline |
+| `model.pkl` | The final model or ensemble model, which takes raw rows and carries its fitted pipelines ([ADR 0010](../adr/0010-saved-models-take-raw-rows.md), [ADR 0012](../adr/0012-ensembles-are-members-plus-a-combiner.md)) |
+| `pipeline.pkl` | Only in bundles saved before ADR 0010, whose model takes transformed rows: the fitted transformation pipeline |
 | `manifest.json` | Creation time, Python and library versions, SHA-256 of every file above that is present |
 
 ## Manifest rules
@@ -35,4 +35,4 @@ The manifest detects accidental mixing or modification. It is not signed, so it 
 
 Artifacts are Python pickles. They depend on the library versions and on the project's module layout at the time of saving, and loading one can execute code ([security](inference-and-security.md#security)). Retrain after upgrading.
 
-A saved ensemble also carries its training data ([backlog](../product/backlog.md)): treat that file as being as sensitive as the dataset.
+Saved models carry no training rows, but their fitted pipelines hold statistics of them (category lists, imputed values) and the models are fitted to them.

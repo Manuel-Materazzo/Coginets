@@ -64,7 +64,7 @@ class EnsembleBase(unittest.TestCase):
         if self.ensemble is not None:
             ensemble, pipeline, X, y = self._build_ensemble(model_classes)
             ensemble.train(X, y)
-            predictions = ensemble.predict(pipeline.transform(X))
+            predictions = ensemble.predict(X)
             self.assertEqual(predictions.shape, (len(X),))
 
 

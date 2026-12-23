@@ -14,7 +14,8 @@ flowchart TD
     E --> F[Leaderboard, best first]
     F --> G[Fit the combiner]
     G --> S[Score the combination by cross-fitting]
-    S --> H[Refit every member on all rows]
+    S --> H[Build each member's final model]
+    H --> I[Inference-only ensemble model]
 ```
 
 ## Combiners
@@ -32,13 +33,13 @@ The weight search can optionally run in parallel, with the same trade-off as in 
 
 ## Rules
 
-- All members share one pipeline instance and one objective.
+- All members share one objective. Each may have a pipeline of its own.
 - All members use the same validation folds (the same sets of rows), which cover every row exactly once. This is checked before any tuning or training.
 - The ensemble uses the first member's metric and warns if others differ.
 - The target must have a unique row index.
 - Every row needs an out-of-fold prediction, so members must use cross-validation trainers.
 - Multiclass targets are rejected.
-- Predictions take data that has already been transformed by the shared pipeline.
+- Predictions take raw rows: each member's final model transforms them with its own fitted pipelines.
 
 ## Ensemble score
 
@@ -52,4 +53,6 @@ The combiner kept for predictions is the one fitted on all out-of-fold rows. The
 - Only the combiner is cross-fitted; members are not retrained for it. The predictions it learns from come from models that saw the held-out fold, a smaller source of optimism.
 - The best single member is picked on the same scores it is reported with, so it is slightly optimistic too.
 
-See the [backlog](../product/backlog.md) for what a saved ensemble contains.
+## Saved ensemble model
+
+Training returns an **ensemble model** for inference only: each member's final model and a copy of the fitted combiner ([ADR 0012](../adr/0012-ensembles-are-members-plus-a-combiner.md)). By default a member's final model is the average of the fold models its validation kept, so nothing is trained again; on request each member is instead refitted once on all rows ([final models](training-and-tuning.md#results)). The ensemble model holds no trainers and no training rows, so it is what to save. Fold pipelines that pickle to the same bytes, such as those of members built on one pipeline object, transform each request once.

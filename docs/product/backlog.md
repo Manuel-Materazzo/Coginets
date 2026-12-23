@@ -6,7 +6,6 @@ State as of 2026-12-23. Nothing here is implemented. The repository holds no com
 
 | Item | Impact |
 |---|---|
-| A saved ensemble contains the training data: its members keep their trainers, which hold the data and folds (confirmed by pickling one). | The model artifact is large and leaks the dataset to anyone who has it, including through a published image. A single saved model is not affected by this. |
 | The API can only return numbers. | A classifier trained on text labels cannot be served. A single classifier returns labels, not probabilities, even when it was tuned on AUC. |
 | The Optuna parameter-importance helper builds its chart and discards it. | Nothing is displayed. |
 | Ensemble members tuned by an optimizer are tuned on the same folds that produce their out-of-fold predictions; there is no nested cross-validation. | The cross-fitted ensemble score is optimistic for tuned members. |
@@ -29,7 +28,6 @@ State as of 2026-12-23. Nothing here is implemented. The repository holds no com
 | Proper package name and project file instead of the `src` import root | Breaks existing forks and previously saved artifacts. |
 | Native categorical support in the models | Replaces ordinal encoding for the libraries that can do better. |
 | Multiclass ensembles | Needed for multiclass and ordinal (QWK) competitions. |
-| Ensemble members with their own pipelines | Would let predictions start from raw rows and mix model styles. |
 | Tuning returns a result object (parameters, rounds, score, history) | Clearer than a bare parameter set; changes the optimizer contract. |
 | Plot helpers return figures instead of showing them | Better for notebooks and tests. |
 | Scale the final round count up when refitting on all data | A common heuristic; currently the plain fold average is used. |

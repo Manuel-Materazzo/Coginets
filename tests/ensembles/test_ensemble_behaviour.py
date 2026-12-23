@@ -8,11 +8,14 @@ from pandas import DataFrame, Series
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from src.ensembles.stacked_ensemble import StackedEnsemble
 from src.ensembles.weighted_ensemble import WeightedEnsemble
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.optimization_direction import OptimizationDirection
+from src.models.fitted_models import EnsembleModel, FoldModel
 from src.models.xgb_classifier import XGBClassifierWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
 from src.pipelines.dt_pipeline import DTPipeline
@@ -27,6 +30,12 @@ class NumericPipeline(DTPipeline):
 
     def build_pipeline(self) -> ColumnTransformer:
         return ColumnTransformer([('num', SimpleImputer(), self.numerical_cols)])
+
+
+class ScalingPipeline(DTPipeline):
+
+    def build_pipeline(self) -> ColumnTransformer:
+        return ColumnTransformer([('num', make_pipeline(SimpleImputer(), StandardScaler()), self.numerical_cols)])
 
 
 def make_data(rows: int = 120, classes: int | None = None) -> tuple[DataFrame, Series]:
@@ -107,11 +116,10 @@ class TestEnsembleBehaviour(unittest.TestCase):
         for ensemble_class in ENSEMBLES:
             ensemble, pipeline = make_ensemble(ensemble_class, X, XGBClassifierWrapper)
             ensemble.train(X, y)
-            processed = pipeline.transform(X)
-            predictions = ensemble.predict(processed)
+            predictions = ensemble.predict(X)
 
             self.assertEqual(ensemble.get_direction(), OptimizationDirection.MAXIMIZE)
-            np.testing.assert_array_equal(predictions, ensemble.predict_proba(processed))
+            np.testing.assert_array_equal(predictions, ensemble.predict_proba(X))
             self.assertTrue(((predictions > 0) & (predictions < 1)).all())
             self.assertGreater(len(np.unique(predictions)), 2)
             ensemble.show_weights()
@@ -122,10 +130,9 @@ class TestEnsembleBehaviour(unittest.TestCase):
             ensemble, pipeline = make_ensemble(ensemble_class, X, XGBClassifierWrapper,
                                                metric=AccuracyMetric.Accuracy)
             ensemble.train(X, y)
-            processed = pipeline.transform(X)
-            predictions = ensemble.predict(processed)
+            predictions = ensemble.predict(X)
 
-            np.testing.assert_array_equal(predictions, (ensemble.predict_proba(processed) > 0.5).astype(int))
+            np.testing.assert_array_equal(predictions, (ensemble.predict_proba(X) > 0.5).astype(int))
             self.assertTrue(((ensemble.oof_predictions > 0) & (ensemble.oof_predictions < 1)).all().all())
             self.assertGreater((predictions == y).mean(), 0.6)
 
@@ -203,14 +210,74 @@ class TestEnsembleBehaviour(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cross-validation'):
             ensemble.validate_models_and_show_leaderboard(X, y)
 
-    def test_members_of_the_same_class_get_their_own_iterations(self):
+    def test_train_folds_does_not_retrain(self):
+        X, y = make_data()
+        for strategy, calls in (('folds', 0), ('refit', 1)):
+            with self.subTest(strategy=strategy):
+                ensemble, _ = make_ensemble(WeightedEnsemble, X)
+                ensemble.validate_models_and_show_leaderboard(X, y)
+                spies = [mock.patch.object(member['trainer'], 'train_model', wraps=member['trainer'].train_model)
+                         for member in ensemble.members]
+                trains = [spy.start() for spy in spies]
+                for spy in spies:
+                    self.addCleanup(spy.stop)
+
+                model = ensemble.train(X, y, strategy=strategy)
+
+                self.assertEqual([train.call_count for train in trains], [calls, calls])
+                self.assertIsInstance(model, EnsembleModel)
+                self.assertEqual(model.predict(X).shape, (len(X),))
+
+    def test_members_with_different_pipelines(self):
+        X, y = make_data()
+        for ensemble_class in ENSEMBLES:
+            with self.subTest(ensemble_class.__name__):
+                ensemble, _ = make_ensemble(ensemble_class, X)
+                ensemble.members[1]['trainer'] = AccurateCrossTrainer(
+                    ScalingPipeline(X), XGBRegressorWrapper(early_stopping_rounds=3), n_splits=3)
+
+                ensemble.train(X, y)
+
+                self.assertEqual(ensemble.predict(X).shape, (len(X),))
+
+    def test_ensemble_model_carries_no_training_rows(self):
+        X, y = make_data()
+        X['note'] = 'SENTINEL-1234'
+        pipeline = NumericPipeline(X)
+        trainers = [CachedAccurateCrossTrainer(pipeline, XGBRegressorWrapper(early_stopping_rounds=3), X, y, n_splits=3)
+                    for _ in range(2)]
+        ensemble = WeightedEnsemble([{'trainer': trainer, 'params': {'max_depth': depth, 'learning_rate': 0.3},
+                                      'optimizer': None} for trainer, depth in zip(trainers, (1, 4))])
+        ensemble.trials = 20
+
+        model = ensemble.train(X, y)
+
+        self.assertIn(b'SENTINEL-1234', pickle.dumps(ensemble))
+        self.assertNotIn(b'SENTINEL-1234', pickle.dumps(model))
+
+    def test_ensemble_model_pickle_round_trip(self):
+        X, y = make_data(classes=2)
+        for ensemble_class in ENSEMBLES:
+            with self.subTest(ensemble_class.__name__):
+                ensemble, _ = make_ensemble(ensemble_class, X, XGBClassifierWrapper)
+                model = ensemble.train(X, y)
+
+                restored = pickle.loads(pickle.dumps(model))
+
+                np.testing.assert_array_equal(restored.predict(X), model.predict(X))
+                np.testing.assert_array_equal(restored.predict_proba(X), model.predict_proba(X))
+                self.assertTrue(restored.takes_raw_rows)
+
+    def test_equal_fold_pipelines_transform_once(self):
         X, y = make_data()
         ensemble, _ = make_ensemble(WeightedEnsemble, X)
-        ensemble.validate_models_and_show_leaderboard(X, y)
-        ensemble.iterations = [3, 7]
-        ensemble.train(X, y)
+        model = ensemble.train(X, y)
 
-        self.assertEqual([model.get_best_iteration() for model in ensemble.models], [3, 7])
+        with mock.patch.object(FoldModel, 'transform', autospec=True, side_effect=FoldModel.transform) as transform:
+            model.predict(X)
+
+        # both members share the pipeline object, so each fold's pipelines are fitted on the same rows
+        self.assertEqual(transform.call_count, 3)
 
     def test_iterations_are_stored_in_member_order(self):
         X, y = make_data()
@@ -224,34 +291,30 @@ class TestEnsembleBehaviour(unittest.TestCase):
     def test_training_twice_replaces_the_models(self):
         X, y = make_data()
         for ensemble_class in ENSEMBLES:
-            ensemble, pipeline = make_ensemble(ensemble_class, X)
+            ensemble, _ = make_ensemble(ensemble_class, X)
             ensemble.train(X, y)
-            first = ensemble.predict(pipeline.transform(X))
+            first = ensemble.predict(X)
             ensemble.train(X, y)
 
-            self.assertEqual(len(ensemble.models), 2)
-            np.testing.assert_allclose(ensemble.predict(pipeline.transform(X)), first)
+            self.assertEqual(len(ensemble.model.members), 2)
+            np.testing.assert_allclose(ensemble.predict(X), first)
 
     def test_later_trainer_use_does_not_change_the_ensemble(self):
         X, y = make_data()
-        ensemble, pipeline = make_ensemble(WeightedEnsemble, X)
+        ensemble, _ = make_ensemble(WeightedEnsemble, X)
         ensemble.train(X, y)
-        processed = pipeline.transform(X)
-        first = ensemble.predict(processed)
+        first = ensemble.predict(X)
         ensemble.members[0]['trainer'].train_model(X, -y, iterations=2)
+        ensemble.members[0]['trainer'].validate_model(X, -y, log_level=0, keep_models=True)
 
-        np.testing.assert_array_equal(ensemble.predict(processed), first)
-        np.testing.assert_array_equal(pickle.loads(pickle.dumps(ensemble)).predict(processed), first)
+        np.testing.assert_array_equal(ensemble.predict(X), first)
+        np.testing.assert_array_equal(pickle.loads(pickle.dumps(ensemble)).predict(X), first)
 
     def test_predict_before_training_raises(self):
         X, y = make_data()
         for ensemble_class in ENSEMBLES:
             ensemble, _ = make_ensemble(ensemble_class, X)
             with self.assertRaisesRegex(RuntimeError, 'train'):
-                ensemble.predict(X)
-
-            ensemble.models = [XGBRegressorWrapper()]
-            with self.assertRaisesRegex(RuntimeError, 'validate'):
                 ensemble.predict(X)
 
     def test_validation_is_redone_only_for_different_data(self):
@@ -362,10 +425,10 @@ class TestEnsembleBehaviour(unittest.TestCase):
 
         self.assertGreater(ensemble.validate_models_and_show_leaderboard(X, y), 0)
 
-    def test_members_must_share_the_pipeline(self):
+    def test_members_with_different_objectives_are_rejected(self):
         X, _ = make_data()
         first, _ = make_ensemble(WeightedEnsemble, X)
-        second, _ = make_ensemble(WeightedEnsemble, X)
+        second, _ = make_ensemble(WeightedEnsemble, X, XGBClassifierWrapper)
 
-        with self.assertRaisesRegex(ValueError, 'pipeline'):
+        with self.assertRaisesRegex(ValueError, 'objective'):
             WeightedEnsemble([first.members[0], second.members[0]])

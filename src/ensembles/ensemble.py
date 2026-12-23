@@ -9,8 +9,8 @@ from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.enums.optimization_direction import OptimizationDirection, get_metric_direction
 from src.hyperparameter_optimizers.hp_optimizer import HyperparameterOptimizer
+from src.models.fitted_models import EnsembleModel
 from src.models.model_inference_wrapper import ModelInferenceWrapper
-from src.models.model_wrapper import ModelWrapper
 from src.trainers.trainer import Trainer
 from src.utils.data_utils import data_fingerprint
 from src.utils.logger import log
@@ -27,8 +27,7 @@ class Ensemble(ModelInferenceWrapper):
     """
     Members plus a combiner, for regression and binary classification.
 
-    All members must share the same pipeline object: predict receives data transformed once, by that pipeline,
-    and feeds it to every model.
+    Members may have pipelines of their own. train builds an inference-only EnsembleModel, which takes raw rows.
 
     All members must use the same validation folds. The ensemble is scored by cross-fitting its combiner over
     those folds (see validate_models_and_show_leaderboard).
@@ -38,15 +37,14 @@ class Ensemble(ModelInferenceWrapper):
     or probabilities when the metric is AUC.
     """
 
+    takes_raw_rows = True
+
     def __init__(self, members: list[EnsembleMember], combiner: Combiner):
         """
         :param combiner: fitted on the members' out of fold predictions by validate_models_and_show_leaderboard.
         """
         if len(members) == 0:
             raise ValueError("An ensemble needs at least one member")
-        if any(member['trainer'].pipeline is not members[0]['trainer'].pipeline for member in members):
-            raise ValueError("All ensemble members must share the same pipeline object: create one pipeline "
-                             "and pass it to every trainer")
         if len({member['trainer'].model_wrapper.get_objective() for member in members}) > 1:
             raise ValueError("All ensemble members must have the same objective")
 
@@ -58,7 +56,8 @@ class Ensemble(ModelInferenceWrapper):
         self.leaderboard: DataFrame | None = None
         self.iterations: list[int] = []
         self.oof_predictions: DataFrame | None = None
-        self.models: list[ModelWrapper] = []
+        # the inference-only model built by train
+        self.model: EnsembleModel | None = None
         # cross-fitted score of the combination, set by validate_models_and_show_leaderboard
         self.score: float | None = None
         self._validation_folds: list[Index] = []
@@ -180,7 +179,8 @@ class Ensemble(ModelInferenceWrapper):
 
                 # train model
                 accuracy, iterations, comparisons = trainer.validate_model(X, y, log_level=0, params=params,
-                                                                           output_prediction_comparison=True)
+                                                                           output_prediction_comparison=True,
+                                                                           keep_models=True)
                 log.result("Accuracy", accuracy)
                 log.result("Iterations", iterations)
 
@@ -200,61 +200,48 @@ class Ensemble(ModelInferenceWrapper):
         self.leaderboard = DataFrame.from_records(leaderboard_list).sort_values(
             'accuracy', ascending=self.get_direction() == OptimizationDirection.MINIMIZE)
 
-    def train(self, X: DataFrame, y: Series) -> ModelInferenceWrapper:
+    def train(self, X: DataFrame, y: Series, strategy: str = 'folds') -> EnsembleModel:
         """
-        Trains each model of the ensemble on the whole data.
-        :param X:
-        :param y:
-        :return:
+        Builds the inference-only ensemble model, validating the members first if needed (or if the data changed).
+        :param strategy: how each member's final model is built (see Trainer.final_model): 'folds' averages the fold
+            models kept by the validation, without training again; 'refit' trains each member once on all rows.
+        :return: the ensemble model, also kept in self.model. It takes raw rows and holds no training rows, so it is
+            what to save.
         """
-
-        if self.leaderboard is None:
+        if self.leaderboard is None or data_fingerprint(X, y) != self._data_fingerprint:
             log.info("Evaluating and optimizing models...")
             self.validate_models_and_show_leaderboard(X, y)
 
-        self.models = []
-        models: list[ModelWrapper] = []
-        for member, iterations in zip(self.members, self.iterations):
+        members = []
+        for member in self.members:
             trainer = member['trainer']
+            log.info("Building the final {} model...".format(trainer.get_model_name()))
+            members.append(trainer.final_model(X, y, params=member['params'], strategy=strategy))
 
-            log.info("Training {}...".format(trainer.get_model_name()))
-
-            model, _ = trainer.train_model(X, y, iterations=iterations, params=member['params'])
-            # the trainer keeps reusing its own wrapper
-            models.append(copy.deepcopy(model))
-        self.models = models
-
-        return self
+        self.model = EnsembleModel(members, [self._member_column(i) for i in range(len(self.members))],
+                                   copy.deepcopy(self.combiner), self.accuracy_metric, self.objective, self.classes)
+        return self.model
 
     def predict(self, X: DataFrame) -> np.ndarray:
         """
-        Predicts the target for the given input data.
-        :param X: data already transformed by the members' pipeline.
+        Predicts the target for raw rows, with the model built by train.
         :return: values for regression; for binary classification labels, or probabilities if the metric judges
             probabilities (AUC, log loss).
         """
-        return self._to_metric_output(self._combine_models(X))
+        return self._trained_model().predict(X)
 
     def predict_proba(self, X: DataFrame) -> np.ndarray:
         """
-        Predicts the positive class probability for the given input data (binary classification only).
-        :param X: data already transformed by the members' pipeline.
-        :return:
+        Predicts the positive class probability for raw rows (binary classification only).
         """
         if self.objective != Objective.CLASSIFICATION:
             raise NotImplementedError("predict_proba is only available for classification")
-        return self._combine_models(X)
+        return self._trained_model().predict_proba(X)
 
-    def _combine_models(self, X: DataFrame) -> np.ndarray:
-        if len(self.models) == 0:
+    def _trained_model(self) -> EnsembleModel:
+        if self.model is None:
             raise RuntimeError("No models trained, use train() first")
-        if not self._is_combiner_fitted():
-            raise RuntimeError("The ensemble was not validated, use validate_models_and_show_leaderboard() first")
-
-        predict = 'predict_proba' if self.objective == Objective.CLASSIFICATION else 'predict'
-        predictions = DataFrame({self._member_column(i): getattr(model, predict)(X)
-                                 for i, model in enumerate(self.models)})
-        return self._combine(predictions)
+        return self.model
 
     def _to_metric_output(self, predictions: np.ndarray) -> np.ndarray:
         """
@@ -270,9 +257,6 @@ class Ensemble(ModelInferenceWrapper):
         Shows what the combiner learned: the weights, or the meta-learner's coefficients.
         """
         self.combiner.show()
-
-    def _is_combiner_fitted(self) -> bool:
-        return self.combiner.is_fitted()
 
     def _combine(self, predictions: DataFrame) -> np.ndarray:
         """

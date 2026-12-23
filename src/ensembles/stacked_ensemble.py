@@ -10,7 +10,6 @@ class StackedEnsemble(Ensemble):
     """
     Combines the members with a meta-learner fitted on their out of fold predictions:
     Ridge for regression, LogisticRegression for binary classification (see StackingCombiner).
-    All members must share the same pipeline object (see Ensemble).
     """
 
     def __init__(self, members: list[EnsembleMember]):

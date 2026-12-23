@@ -10,7 +10,6 @@ class WeightedEnsemble(Ensemble):
     Combines the members with a weighted average, with weights (summing to 1) optimized on their out of fold
     predictions (see WeightedCombiner). The search is seeded and runs self.trials trials, once on all rows and once
     per fold for the cross-fitted score.
-    All members must share the same pipeline object (see Ensemble).
     """
 
     def __init__(self, members: list[EnsembleMember], distributed: bool = False):
