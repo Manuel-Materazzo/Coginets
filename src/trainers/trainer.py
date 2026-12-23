@@ -6,7 +6,6 @@ import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 from pandas import DataFrame, Series
-from matplotlib.figure import Figure
 from sklearn.metrics import confusion_matrix, mean_absolute_error, mean_squared_error, roc_auc_score, accuracy_score, \
     cohen_kappa_score
 from sklearn.model_selection import KFold, StratifiedGroupKFold, StratifiedKFold, GroupKFold
@@ -103,12 +102,11 @@ class Trainer(ABC):
         else:
             raise ValueError(f"Unsupported objective: {self.model_wrapper.get_objective()}")
 
-    def show_feature_importance(self, X: DataFrame) -> Figure:
+    def show_feature_importance(self, X: DataFrame):
         """
         Plots the importance of the features of the last trained model, as a percentage of all features.
         After a cross validation, that is the model and pipeline of the last fold.
         :param X:
-        :return: the plotted figure.
         """
         # Apply the same transformations as the training process
         processed_X = self.pipeline.transform(X)
@@ -119,22 +117,20 @@ class Trainer(ABC):
 
         log.table(importance_df)
         # plot it!
-        figure = plt.figure(figsize=(12, 8))
+        plt.figure(figsize=(12, 8))
         sns.barplot(data=importance_df, x='importance', y='feats')
         plt.xlabel('Importance %')
         plt.ylabel('Feature Type__Name')
         plt.show()
-        return figure
 
-    def show_loss(self) -> Figure:
+    def show_loss(self):
         """
         Plots the evaluation metric of the model over the iterations, one line per early-stopped training.
-        :return: the plotted figure.
         """
         if len(self.evals) == 0:
             raise ValueError("No model has been fitted with an evaluation set")
 
-        figure = plt.figure(figsize=(12, 6))
+        plt.figure(figsize=(12, 6))
         plt.xlabel('Iterations')
         plt.title('Loss Over Iterations')
 
@@ -147,7 +143,6 @@ class Trainer(ABC):
 
         plt.legend()
         plt.show()
-        return figure
 
     def train_model(self, train_X: DataFrame, train_y: Series, val_X: DataFrame = None, val_y: Series = None,
                     iterations=1000, params=None) -> tuple[ModelWrapper, DataFrame | None]:
@@ -246,15 +241,13 @@ class Trainer(ABC):
         return mean_accuracy, optimal_boost_rounds, oof_prediction_comparisons
 
     @staticmethod
-    def show_confusion_matrix(real_values: Series, predictions) -> Figure:
+    def show_confusion_matrix(real_values: Series, predictions):
         cm = confusion_matrix(real_values, predictions)
-        figure = plt.figure()
         sns.heatmap(cm, annot=True, fmt='', cmap='Blues')
         plt.title('Confusion Matrix')
         plt.xlabel('Predicted')
         plt.ylabel('Real Data')
         plt.show()
-        return figure
 
     def get_predictions(self, X: DataFrame) -> Series:
         if self.metric == AccuracyMetric.AUC:

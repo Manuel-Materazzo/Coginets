@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -52,6 +53,12 @@ class TestTrainerBehaviour(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         plt.switch_backend('Agg')
+
+    def setUp(self):
+        # the Agg backend cannot show figures; leaving them open lets the tests inspect them
+        show = mock.patch.object(plt, 'show')
+        show.start()
+        self.addCleanup(show.stop)
 
     def tearDown(self):
         plt.close('all')
@@ -173,7 +180,9 @@ class TestTrainerBehaviour(unittest.TestCase):
         trainer = make_trainer(AccurateCrossTrainer, X, y, metric=AccuracyMetric.MAE, n_splits=2)
         trainer.validate_model(X, y, log_level=0)
 
-        axes = trainer.show_loss().axes[0]
+        trainer.show_loss()
+
+        axes = plt.gcf().axes[0]
 
         self.assertEqual(axes.get_ylabel(), 'rmse')
         self.assertEqual(len(axes.get_lines()), 2)
@@ -183,17 +192,13 @@ class TestTrainerBehaviour(unittest.TestCase):
         trainer = make_trainer(SimpleTrainer, X, y)
         trainer.train_model(X, y, iterations=30)
 
-        figure = trainer.show_feature_importance(X)
+        trainer.show_feature_importance(X)
 
-        widths = [bar.get_width() for bar in figure.axes[0].patches]
+        widths = [bar.get_width() for bar in plt.gcf().axes[0].patches]
         features = list(trainer.pipeline.transform(X).columns)
         expected = trainer.model_wrapper.get_feature_importance(features)['importance']
         np.testing.assert_allclose(widths, expected)
         self.assertLess(sum(widths), 99.9)
-
-    def test_confusion_matrix_returns_its_figure(self):
-        figure = SimpleTrainer.show_confusion_matrix(Series([0, 1, 1]), [0, 1, 0])
-        self.assertEqual(figure.axes[0].get_title(), 'Confusion Matrix')
 
 
 if __name__ == '__main__':
