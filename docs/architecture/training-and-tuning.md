@@ -62,6 +62,17 @@ flowchart TD
     F -- refit --> H[One model on all rows]
 ```
 
+## Decision thresholds
+
+Some metrics judge labels that a model doesn't predict directly. Thresholds turn its out-of-fold outputs into labels, and are then applied to the final model:
+
+- **Ordinal cutpoints**, for an ordered target judged by quadratic weighted kappa (or any label metric): a regression score, or class probabilities reduced to their expected class, is cut at sorted cutpoints between consecutive classes. The search (Nelder-Mead) starts from the score quantiles at the cumulative class shares and maximizes the metric; it works on standardized scores, so the scale of the scores doesn't matter.
+- **A binary threshold**, for a label metric such as F1 on an imbalanced target: the 1st to 99th percentiles of the positive-class probabilities are tried, and the best one is kept.
+
+Fitting thresholds on the same rows they are scored on is optimistic, so they are also **scored by cross-fitting**: each fold's rows get labels from thresholds fitted on the other folds, and all the labels are scored together. A class missing from some folds' training rows is handled (those thresholds simply don't predict it). The thresholds kept are fitted on all rows. Wrapped around a final model or ensemble model, they make a model that takes raw rows and predicts labels.
+
+Example, an ordinal target judged by QWK and learned as a regression (as in the Problematic Internet Use competition): validate the regressor keeping its fold models, fit ordinal cutpoints on its out-of-fold predictions with their fold numbers, compare the cross-fitted QWK to the regressor's own score, and save the final model wrapped with the cutpoints.
+
 ## Hyperparameter optimizers
 
 All take a trainer as the judge, search in the direction of its metric, restart from the model's baseline on every run, and apply a chosen **final learning rate** to the returned parameters only (the search itself runs at the baseline rate).

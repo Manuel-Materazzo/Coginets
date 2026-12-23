@@ -12,6 +12,7 @@ Coginets has two halves that share only a folder of saved artifacts: **training*
 | Trainers | Validation strategy and final fit | [Training and tuning](training-and-tuning.md) |
 | Hyperparameter optimizers | Search for parameters using a trainer as the judge | [Training and tuning](training-and-tuning.md) |
 | Ensembles | Combine several trained members | [Ensembles](ensembles.md) |
+| Decision thresholds | Turn scores or probabilities into labels with cutpoints fitted on out-of-fold predictions | [Training and tuning](training-and-tuning.md#decision-thresholds) |
 | Artifact store | Saved files plus an integrity manifest | [Artifacts and storage](artifacts-and-storage.md) |
 | Inference API | Validate input, transform, predict | [Inference API and security](inference-and-security.md) |
 
