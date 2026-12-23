@@ -3,10 +3,11 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from src.enums.objective import Objective
 from src.models.hgb_classifier import HGBClassifierWrapper
 from tests.data_load import load_classification_data
+from tests.models.hgb_wrapper_tests import HGBWrapperTests
 from tests.models.model_wrapper_base import ModelWrapperBase
 
 
-class TestHgbCatboostClassifier(ModelWrapperBase):
+class TestHgbCatboostClassifier(HGBWrapperTests, ModelWrapperBase):
 
     @classmethod
     def setUpClass(cls):

@@ -1,0 +1,141 @@
+from abc import abstractmethod
+from typing import Any
+
+import numpy as np
+import torch
+from pandas import DataFrame
+from hyperopt import hp
+
+from src.models.model_wrapper import ModelWrapper
+from src.models.overrides.to_numpy import to_numpy
+
+
+class TabNetBaseWrapper(ModelWrapper):
+
+    def __init__(self, early_stopping_rounds=20):
+        super().__init__(early_stopping_rounds=early_stopping_rounds)
+
+    @abstractmethod
+    def _get_model_class(self):
+        """Returns the TabNet model class (TabNetRegressor or TabNetClassifier)."""
+
+    @abstractmethod
+    def _get_override_class(self):
+        """Returns the pandas-compatible TabNet class, used inside sklearn pipelines."""
+
+    @abstractmethod
+    def _prepare_target(self, y: Any) -> np.ndarray:
+        """Converts the target to the numpy shape expected by TabNet."""
+
+    @abstractmethod
+    def _get_eval_metric(self, y: Any) -> list[str]:
+        """Returns the metric used for early stopping on the given training target."""
+
+    def with_learning_rate(self, params: dict, learning_rate: float) -> dict:
+        """
+        TabNet takes the learning rate as optimizer_params['lr'].
+        """
+        params = dict(params or {})
+        params.pop('learning_rate', None)
+        params['optimizer_params'] = {**params.get('optimizer_params', {}), 'lr': learning_rate}
+        return params
+
+    @staticmethod
+    def _model_params(params: dict | None) -> dict:
+        params = {'seed': 0, **(params or {})}
+        # n_d and n_a are tuned together
+        if 'n_d_n_a' in params:
+            params['n_d'] = params['n_a'] = params.pop('n_d_n_a')
+        return params
+
+    def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
+        return self._get_override_class()(**self._model_params(params))
+
+    def get_starter_params(self) -> dict:
+        return {
+            'n_d': 8,
+            'n_a': 8,
+            'n_steps': 3,
+            'n_shared': 2,
+            'optimizer_params': {'lr': 2e-2},
+            'mask_type': 'entmax',
+            'optimizer_fn': torch.optim.Adam,
+            'lambda_sparse': 1e-3,
+            'verbose': 0,
+        }
+
+    def get_grid_space(self) -> list[dict]:
+        return [
+            {
+                'recalibrate_iterations': False,
+                # According to the paper n_d=n_a is usually a good choice, let's group them up
+                'n_d_n_a': [8, 12, 16],
+                'n_steps': [3, 4, 5],
+                'n_shared': [2, 3, 4, 5],
+            },
+            {
+                'recalibrate_iterations': True,
+                'mask_type': ['entmax', 'sparsemax'],
+                'lambda_sparse': np.logspace(-3, -1, num=5)
+            }
+        ]
+
+    def get_bayesian_space(self) -> dict:
+        return {
+            # According to the paper n_d=n_a is usually a good choice, let's group them up
+            'n_d_n_a': hp.quniform('n_d_n_a', 8, 16, 4),
+            'n_steps': hp.quniform('n_steps', 3, 5, 1),
+            'n_shared': hp.quniform('n_shared', 2, 5, 1),
+            'mask_type': hp.choice('mask_type', ['entmax', 'sparsemax']),
+            'lambda_sparse': hp.loguniform('lambda_sparse', np.log(1e-3), np.log(3e-3)),
+        }
+
+    def fit(self, X, y, iterations, params=None):
+        self.model = self._get_model_class()(**self._model_params(params))
+        self._train(X, y, max_epochs=iterations)
+        self._fitted_iterations = int(iterations)
+
+    def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
+        self._fitted_iterations = None
+        self.model = self._get_model_class()(**self._model_params(params))
+        self._train(train_X, train_y,
+                    max_epochs=2000,
+                    eval_set=[(to_numpy(validation_X), self._prepare_target(validation_y))],
+                    eval_name=['valid'],
+                    eval_metric=self._get_eval_metric(train_y))
+
+    def _train(self, X: Any, y: Any, **fit_args: Any) -> None:
+        self.model.fit(
+            X_train=to_numpy(X),
+            y_train=self._prepare_target(y),
+            patience=self.early_stopping_rounds,
+            batch_size=1024,
+            virtual_batch_size=128,
+            drop_last=False,
+            **fit_args
+        )
+
+    def predict(self, X: Any) -> np.ndarray:
+        return self.model.predict(to_numpy(X))
+
+    def get_best_iteration(self) -> int:
+        if self._fitted_iterations is not None:
+            return self._fitted_iterations
+        return self.model.best_epoch + 1
+
+    def get_loss(self) -> dict[str, dict[str, list[float]]]:
+        if self.model is None:
+            raise ValueError("No model has been fitted")
+
+        history = self.model.history.history
+        losses = next((value for key, value in history.items() if key.startswith('valid_')), None)
+        if losses is None:
+            raise ValueError("No validation history: the model was fitted without an evaluation set")
+
+        return {'0': {'loss': losses}}
+
+    def get_feature_importance(self, features) -> DataFrame:
+        if self.model is None:
+            raise ValueError("No model has been fitted")
+
+        return self._importance_frame(self.model.feature_importances_, features)

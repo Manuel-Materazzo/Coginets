@@ -4,10 +4,11 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from src.enums.objective import Objective
 from src.models.hgb_regressor import HGBRegressorWrapper
 from tests.data_load import load_regression_data
+from tests.models.hgb_wrapper_tests import HGBWrapperTests
 from tests.models.model_wrapper_base import ModelWrapperBase
 
 
-class TestHgbRegresor(ModelWrapperBase):
+class TestHgbRegresor(HGBWrapperTests, ModelWrapperBase):
 
     @classmethod
     def setUpClass(cls):

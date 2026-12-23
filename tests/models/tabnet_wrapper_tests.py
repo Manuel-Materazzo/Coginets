@@ -1,0 +1,61 @@
+import numpy as np
+import torch
+from hyperopt.pyll import stochastic
+from sklearn.model_selection import train_test_split
+
+
+class TabNetWrapperTests:
+    """
+    TabNet specific tests, mixed into the TabNet wrapper test classes.
+    """
+
+    contract_v2 = True
+
+    def test_with_learning_rate(self):
+        params = {**self.model.get_starter_params(), 'learning_rate': 0.5}
+
+        updated = self.model.with_learning_rate(params, 0.123)
+
+        self.assertEqual(updated['optimizer_params'], {'lr': 0.123})
+        self.assertNotIn('learning_rate', updated)
+        self.assertEqual(params['optimizer_params'], {'lr': 2e-2})
+        X, y = self._synthetic_data()
+        self.model.fit(X, y, iterations=1, params=updated)
+
+    def test_fit_without_validation_data(self):
+        X, y = self._synthetic_data()
+
+        self.model.fit(X, y, iterations=3)
+
+        self.assertEqual(len(self.model.model.history.history['loss']), 3)
+        self.assertEqual(self.model.model.seed, 0)
+        self.assertIsInstance(self.model.predict(X), np.ndarray)
+        with self.assertRaises(ValueError):
+            self.model.get_loss()
+
+    def test_init_leaves_the_global_torch_seed_alone(self):
+        torch.manual_seed(123)
+
+        type(self.model)()
+
+        self.assertEqual(torch.initial_seed(), 123)
+
+    def test_search_spaces(self):
+        self.assertNotIn('cat_emb_dim', self.model.get_starter_params())
+        self.assertNotIn('cat_emb_dim', self.model.get_bayesian_space())
+        self.assertFalse(any('cat_emb_dim' in step for step in self.model.get_grid_space()))
+        space = self.model.get_bayesian_space()['lambda_sparse']
+        rng = np.random.default_rng(0)
+        for _ in range(20):
+            self.assertTrue(1e-3 <= stochastic.sample(space, rng=rng) <= 3e-3)
+
+    def test_base_model_accepts_pandas_and_numpy(self):
+        X, y = self._synthetic_data()
+        train_X, val_X, train_y, val_y = train_test_split(X, y, random_state=0)
+
+        for data in ((train_X, val_X, train_y, val_y),
+                     (train_X.to_numpy(), val_X.to_numpy(), train_y.to_numpy(), val_y.to_numpy())):
+            base_model = self.model.get_base_model(1, self.model.get_starter_params())
+            base_model.fit(data[0], data[2], eval_set=[(data[1], data[3])], max_epochs=1)
+
+            self.assertEqual(len(base_model.predict(data[1])), len(val_X))
