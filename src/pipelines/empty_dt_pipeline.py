@@ -1,20 +1,22 @@
-from pandas import DataFrame
-from sklearn.base import TransformerMixin
+from pandas import DataFrame, Series
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 
 from src.pipelines.dt_pipeline import DTPipeline
 
 
-class Transform(TransformerMixin):
-    def __init__(self, **kwargs):
-        self.hyperparam = kwargs
+class Transform(TransformerMixin, BaseEstimator, auto_wrap_output_keys=None):
+    """Passes the data through unchanged, so pandas input stays pandas output."""
 
-    def fit(self, X, y=None):
+    def fit(self, X: DataFrame, y: Series | None = None) -> 'Transform':
         return self
 
-    def transform(self, X):
+    def transform(self, X: DataFrame) -> DataFrame:
         return X
+
+    def set_output(self, *, transform: str | None = None) -> 'Transform':
+        return self
 
 
 class EmptyDTPipeline(DTPipeline):

@@ -1,9 +1,13 @@
+from pathlib import Path
+
 from sdv.metadata import Metadata
 from sdv.single_table import GaussianCopulaSynthesizer
 import pandas as pd
 
+RESOURCES_DIR = Path(__file__).resolve().parent.parent / 'resources'
+
 # Sample DataFrame
-original_data = pd.read_csv('../resources/train.csv')
+original_data = pd.read_csv(RESOURCES_DIR / 'train.csv')
 
 # Create metadata
 metadata = Metadata()
@@ -17,4 +21,4 @@ synthesizer.fit(original_data)
 synthetic_data = synthesizer.sample(num_rows=500)
 
 # Save the synthetic data to a CSV file
-synthetic_data.to_csv('../resources/synthetic_dataset.csv', index=False)
+synthetic_data.to_csv(RESOURCES_DIR / 'synthetic_dataset.csv', index=False)

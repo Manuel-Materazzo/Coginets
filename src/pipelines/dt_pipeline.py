@@ -3,17 +3,18 @@ import pickle
 import pandas as pd
 import json
 from abc import ABC, abstractmethod
+from typing import Any
 from pandas import DataFrame
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
-from sklearn import set_config
 
 from src.utils.json_utils import map_dtype
+from src.utils.logger import log
 from src.utils.paths import get_target_dir
 
 
-def load_pipeline() -> any:
+def load_pipeline() -> 'DTPipeline':
     with open(get_target_dir() / 'pipeline.pkl', 'rb') as file:
         return pickle.load(file)
 
@@ -34,18 +35,25 @@ def save_data_model(X: DataFrame):
 class DTPipeline(ABC):
 
     def __init__(self, X: DataFrame):
-        set_config(transform_output="pandas")
-        # Select categorical columns
-        self.categorical_cols = [cname for cname in X.columns if X[cname].dtype == "object"]
-        # Select numerical columns
-        self.numerical_cols = [cname for cname in X.columns if pd.api.types.is_numeric_dtype(X[cname])]
+        self.categorical_cols = X.select_dtypes(include=['object', 'category', 'string', 'bool']).columns.tolist()
+        # numpy treats timedelta as a number, the imputers and models don't
+        self.numerical_cols = X.select_dtypes(include='number', exclude='timedelta').columns.tolist()
+
+        handled = set(self.categorical_cols + self.numerical_cols)
+        unhandled = [f"{col} ({X[col].dtype})" for col in X.columns if col not in handled]
+        if unhandled:
+            log.warning(f"Columns that are neither categorical nor numerical, and are dropped by pipelines that "
+                        f"select columns by type: {', '.join(unhandled)}")
 
         self.pipeline = self.build_pipeline()
+        self.pipeline.set_output(transform="pandas")
 
     @abstractmethod
     def build_pipeline(self) -> Pipeline | ColumnTransformer:
         """
-        Builds the pipeline
+        Builds the pipeline. Its output is set to pandas, so custom transformers in it need set_output:
+        sklearn provides it to those defining get_feature_names_out; ones that already return
+        DataFrames can define it as a method returning self.
         :return:
         """
 
@@ -55,7 +63,6 @@ class DTPipeline(ABC):
         :param dataframe:
         :return:
         """
-        set_config(transform_output="pandas")
         imputed_dataframe = pd.DataFrame(self.pipeline.fit_transform(dataframe))
         return imputed_dataframe
 
@@ -65,11 +72,10 @@ class DTPipeline(ABC):
         :param dataframe:
         :return:
         """
-        set_config(transform_output="pandas")
         imputed_dataframe = pd.DataFrame(self.pipeline.transform(dataframe))
         return imputed_dataframe
 
-    def get_pipeline_with_training(self, model: any) -> Pipeline:
+    def get_pipeline_with_training(self, model: Any) -> Pipeline:
         """
         Gets the pipeline with the added model training step
         :param model:

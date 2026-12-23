@@ -1,11 +1,30 @@
+import io
+import logging
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+from nltk.corpus import stopwords
 
+from src.utils import data_utils, text_transformation_utils
 from src.utils.json_utils import map_dtype
 from src.utils.data_utils import load_data
-from src.utils.time_transformation_utils import generate_daily_features
+from src.utils.logger import Logger
+from src.utils.text_transformation_utils import calculate_ari_score, calculate_clri_score, calculate_eflaw_score, \
+    clean_text
+from src.utils.time_transformation_utils import generate_daily_features, generate_yearly_features
+
+
+def has_stopwords_corpus() -> bool:
+    try:
+        stopwords.words('english')
+        return True
+    except LookupError:
+        return False
 
 
 class TestJsonUtils(unittest.TestCase):
@@ -38,7 +57,139 @@ class TestDataUtils(unittest.TestCase):
         self.assertIsNotNone(y)
 
 
+class TestLoadDataColumns(unittest.TestCase):
+
+    def load(self, csv: str, target: str):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'data.csv').write_text(csv)
+            with patch.object(data_utils, '_RESOURCES_DIR', Path(directory)):
+                return load_data('data.csv', target)
+
+    def test_leading_and_trailing_underscores_are_stripped(self):
+        X, y = self.load(' Id,a b (%),target\n1,2,3\n', 'target')
+        self.assertEqual(list(X.columns), ['Id', 'a_b'])
+
+    def test_colliding_names_are_listed(self):
+        with self.assertRaisesRegex(ValueError, r"\['a b', 'a-b'\] -> 'a_b'"):
+            self.load('a b,a-b,target\n1,2,3\n', 'target')
+
+    def test_name_without_usable_characters_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "%"):
+            self.load('%,target\n1,2\n', 'target')
+
+    def test_missing_target_names_column_and_file(self):
+        with self.assertRaisesRegex(ValueError, "'price' not found in .*data.csv.*Available columns: a, b"):
+            self.load('a,b\n1,2\n', 'price')
+
+
+class TestTextTransformationUtils(unittest.TestCase):
+
+    def setUp(self):
+        text_transformation_utils._english_stopwords.cache_clear()
+        self.addCleanup(text_transformation_utils._english_stopwords.cache_clear)
+
+    def clean(self, text: str) -> str:
+        with patch.object(text_transformation_utils, 'stopwords', MagicMock()) as corpus:
+            corpus.words.return_value = ['the']
+            return clean_text(text)
+
+    def test_urls_are_removed(self):
+        text = 'see https://example.com/x and http://a.b/c or www.site.org now'
+        self.assertEqual(self.clean(text), 'see and or now')
+
+    def test_consecutive_isolated_letters_are_removed(self):
+        self.assertEqual(self.clean('word a b c d word'), 'word word')
+
+    def test_stopwords_are_removed_across_newlines(self):
+        self.assertEqual(self.clean('the cat\nthe\nhat'), 'cat hat')
+
+    def test_missing_corpus_has_a_clear_error(self):
+        with patch.object(text_transformation_utils, 'stopwords', MagicMock()) as corpus:
+            corpus.words.side_effect = LookupError('not found')
+            with self.assertRaisesRegex(LookupError, 'nltk.downloader stopwords'):
+                clean_text('hello')
+
+    @unittest.skipUnless(has_stopwords_corpus(), 'NLTK stopwords corpus not downloaded')
+    def test_clean_text_with_real_corpus(self):
+        self.assertEqual(clean_text('This is the house'), 'house')
+
+    def test_eflaw_counts_words_and_mini_words_per_sentence(self):
+        # 6 words, 5 of them with at most 3 letters, 2 sentences
+        self.assertAlmostEqual(calculate_eflaw_score('The cat sat. A dog barked.'), (6 + 5) / 2)
+
+    def test_trailing_punctuation_adds_no_words_or_sentences(self):
+        self.assertAlmostEqual(calculate_eflaw_score('Hello.'), 1.0)
+        self.assertAlmostEqual(calculate_ari_score('Hello.'), 4.71 * 6 + 0.5 - 21.43)
+        self.assertAlmostEqual(calculate_clri_score('Hello.'), 0.0588 * 600 - 0.296 * 100 - 15.8)
+
+    def test_ari_scores_the_raw_text(self):
+        text = 'It is the end.'
+        self.assertAlmostEqual(calculate_ari_score(text), 4.71 * len(text) / 4 + 0.5 * 4 - 21.43)
+
+    def test_text_without_words_scores_zero(self):
+        for score in (calculate_ari_score, calculate_eflaw_score, calculate_clri_score):
+            for text in ('', '  ', '...'):
+                self.assertEqual(score(text), 0.0)
+
+
+class TestLogger(unittest.TestCase):
+
+    def output(self, logger: Logger) -> str:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            logger.header('header')
+            with logger.group('group'):
+                logger.info('info')
+                logger.result('label', 1)
+                logger.warning('warning')
+                logger.error('error')
+        return buffer.getvalue()
+
+    def test_quiet_keeps_warnings_and_errors_and_restores_the_level(self):
+        logger = Logger()
+        with logger.quiet():
+            quiet = self.output(logger)
+        self.assertEqual(len(quiet.splitlines()), 2)
+        self.assertIn('warning', quiet)
+        self.assertIn('error', quiet)
+        self.assertIn('info', self.output(logger))
+
+    def test_set_level_can_silence_everything(self):
+        logger = Logger()
+        logger.set_level(logging.CRITICAL)
+        self.assertEqual(self.output(logger), '')
+
+    def test_no_color_codes_when_not_a_terminal(self):
+        with redirect_stdout(io.StringIO()):
+            logger = Logger()
+        self.assertNotIn('\033', self.output(logger))
+
+
 class TestTimeTransformationUtils(unittest.TestCase):
+
+    def test_generate_yearly_features_from_datetimes(self):
+        df = pd.DataFrame({'date': pd.to_datetime(['2024-01-01', '2024-12-31'])})
+        result = generate_yearly_features(df, 'date')
+        self.assertEqual(result['dayofyear'].tolist(), [1, 366])
+        self.assertEqual(result['dayofweek'].tolist(), [0, 1])
+        self.assertEqual(result['month'].tolist(), [1, 12])
+        np.testing.assert_allclose(result['sin_day'], np.sin(2 * np.pi * np.array([1, 366]) / 365.25))
+
+    def test_generate_yearly_features_parses_with_date_format(self):
+        df = pd.DataFrame({'date': ['15/03/2024']})
+        result = generate_yearly_features(df, 'date', date_format='%d/%m/%Y')
+        self.assertEqual(result[['dayofyear', 'dayofweek', 'month']].iloc[0].tolist(), [75, 4, 3])
+
+    def test_generate_yearly_features_from_day_counts(self):
+        result = generate_yearly_features(pd.DataFrame({'day': [0, 40, 372]}), 'day')
+        self.assertEqual(result['dayofyear'].tolist(), [0, 40, 7])
+        self.assertEqual(result['dayofweek'].tolist(), [0, 5, 1])
+        self.assertEqual(result['month'].tolist(), [0, 1, 0])
+        np.testing.assert_allclose(result['cos_day'], np.cos(2 * np.pi * np.array([0, 40, 7]) / 365.25))
+
+    def test_generate_yearly_features_rejects_unparsed_strings(self):
+        with self.assertRaisesRegex(TypeError, 'date_format'):
+            generate_yearly_features(pd.DataFrame({'date': ['2024-01-01']}), 'date')
 
     def test_generate_daily_features(self):
         df = pd.DataFrame({

@@ -6,7 +6,7 @@ from pandas import DataFrame
 from src.utils.paths import get_target_dir
 
 
-def load_preprocessor() -> any:
+def load_preprocessor() -> 'DataPreprocessor':
     with open(get_target_dir() / 'preprocessor.pkl', 'rb') as file:
         return pickle.load(file)
 

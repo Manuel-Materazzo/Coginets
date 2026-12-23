@@ -1,10 +1,29 @@
 import re
+from functools import lru_cache
+
 import ftfy
 import emoji
 from nltk.corpus import stopwords
 
-word_regex = '[ \n.?!,]'
+word_regex = r'[\s.?!,]+'
 sentence_regex = '[.?!]'
+
+
+@lru_cache(maxsize=None)
+def _english_stopwords() -> frozenset[str]:
+    try:
+        return frozenset(stopwords.words('english'))
+    except LookupError as error:
+        raise LookupError("The NLTK stopwords corpus is missing, download it once with: "
+                          "python -m nltk.downloader stopwords") from error
+
+
+def _words(text: str) -> list[str]:
+    return [word for word in re.split(word_regex, text) if word]
+
+
+def _count_sentences(text: str) -> int:
+    return sum(1 for sentence in re.split(sentence_regex, text) if _words(sentence))
 
 
 def clean_text(text: str) -> str:
@@ -27,64 +46,55 @@ def clean_text(text: str) -> str:
     html = re.compile(r'<[^>]+>')
     text = html.sub(r'', text)
     # remove urls
-    text = re.sub("http\\w+", '', text)
+    text = re.sub(r'https?://\S+|www\.\S+', '', text)
     # remove username handles
     text = re.sub("@\\w+", '', text)
 
     # remove isolated letters
-    text = re.sub("\\s[a-z]\\s", ' ', text)
+    text = re.sub(r'(?<=\s)[a-z](?=\s)', '', text)
 
-    # remove multiple spaces (and tabs, and newlines)
-    text = re.sub("\\s\\s+", ' ', text)
-
-    # drop english stopwords
-    english_stopwords = stopwords.words('english')
-    text_list = text.split(" ")
-    text_list = [t for t in text_list if t not in english_stopwords]
-    text = " ".join(text_list)
-
-    return text.strip()
+    # drop english stopwords and collapse whitespace
+    english_stopwords = _english_stopwords()
+    return " ".join(word for word in text.split() if word not in english_stopwords)
 
 
-def calculate_ari_score(text):
+def calculate_ari_score(text: str) -> float:
     """
     Calculates the Automated Readability Index, a readability test designed to gauge the understandability of a text.
     It considers the number of characters per word and the number of words per sentence to estimate the text complexity.
     :param text:
-    :return:
+    :return: The score, 0.0 for a text without words.
     """
-    cleaned_text = clean_text(text)
-    characters = len(cleaned_text)
-    words = len(re.split(word_regex, cleaned_text))
-    sentence = len(re.split(sentence_regex, cleaned_text))
-    ari_score = 4.71 * (characters / words) + 0.5 * (words / sentence) - 21.43
-    return ari_score
+    words = len(_words(text))
+    if not words:
+        return 0.0
+    return 4.71 * (len(text) / words) + 0.5 * (words / _count_sentences(text)) - 21.43
 
 
-def calculate_eflaw_score(text):
+def calculate_eflaw_score(text: str) -> float:
     """
-    Calculates the McAlpine Estimated Friction for the Level of Academic Writing, it reflects the text complexity.
-    It measures the ratio of words to sentences and words multiplied by sentences.
+    Calculates the McAlpine EFLAW readability score: (words + mini-words) / sentences,
+    where mini-words have at most 3 characters.
     :param text:
-    :return:
+    :return: The score, 0.0 for a text without words.
     """
-    W = len(re.split(word_regex, text))
-    S = len(re.split(sentence_regex, text))
-    eflaw_score = (W + S * W) / S
-    return eflaw_score
+    words = _words(text)
+    if not words:
+        return 0.0
+    mini_words = sum(1 for word in words if len(word) <= 3)
+    return (len(words) + mini_words) / _count_sentences(text)
 
 
-def calculate_clri_score(text):
+def calculate_clri_score(text: str) -> float:
     """
     Calculates the Coleman-Liau Readability Index, a readability test specific for educational contexts.
     It uses characters per word and sentences per word to determine the readability level.
     :param text:
-    :return:
+    :return: The score, 0.0 for a text without words.
     """
-    characters = len(text)
-    words = len(re.split(word_regex, text))
-    sentence = len(re.split(sentence_regex, text))
-    L = 100 * characters / words
-    S = 100 * sentence / words
-    clri_score = 0.0588 * L - 0.296 * S - 15.8
-    return clri_score
+    words = len(_words(text))
+    if not words:
+        return 0.0
+    letters_per_100_words = 100 * len(text) / words
+    sentences_per_100_words = 100 * _count_sentences(text) / words
+    return 0.0588 * letters_per_100_words - 0.296 * sentences_per_100_words - 15.8
