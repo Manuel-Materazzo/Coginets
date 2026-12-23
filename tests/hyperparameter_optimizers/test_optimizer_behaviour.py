@@ -111,7 +111,9 @@ class TestOptimizerBehaviour(unittest.TestCase):
 
         optimizer.tune(None, None, 0.01)
 
-        self.assertEqual(starter, optimizer.evaluated_params[0])
+        first_step = XGBRegressorWrapper().get_grid_space()[0]
+        first_combination = {key: values[0] for key, values in first_step.items() if key != 'recalibrate_iterations'}
+        self.assertEqual({**starter, **first_combination}, optimizer.evaluated_params[0])
 
     def test_final_learning_rate_uses_the_model_hook(self):
         for optimizer_class in MOCKED_OPTIMIZERS:
@@ -193,6 +195,21 @@ class TestOptimizerBehaviour(unittest.TestCase):
 
             mocked_optimizer(OptunaOptimizer, XGBRegressorWrapper(), distributed=True).tune(None, None, 0.01)
             from_study.assert_called_once()
+
+    def test_custom_grid_early_stops_every_combination(self):
+        model = XGBRegressorWrapper()
+        model.get_grid_space = lambda: [{'recalibrate_iterations': False, 'max_depth': [3, 4], 'gamma': [0, 1]},
+                                        {'recalibrate_iterations': True, 'reg_alpha': [0, 1, 2]}]
+        trainer = SimpleTrainer(pipeline=None, model_wrapper=model)
+        trainer.validate_model = MagicMock(return_value=(1.0, 3, None))
+
+        CustomGridOptimizer(trainer, model).tune(None, None, 0.01)
+
+        calls = trainer.validate_model.call_args_list
+        self.assertEqual(2 * 2 + 3, len(calls))
+        for call in calls:
+            self.assertIsNone(call.kwargs['iterations'])
+            self.assertNotIn('recalibrate_iterations', call.kwargs['params'])
 
     def test_custom_grid_maximizes_negative_scores(self):
         model = XGBRegressorWrapper()
@@ -286,6 +303,25 @@ class TestDefaultGridSearch(unittest.TestCase):
         for train_index, val_index in folds:
             self.assertFalse(set(X['group'].iloc[train_index]) & set(X['group'].iloc[val_index]))
         log_result.assert_any_call("Best accuracy", 2.5)
+
+    def test_recalibrates_the_rounds_once_before_every_step(self):
+        model = XGBRegressorWrapper()
+        model.get_grid_space = lambda: [{'recalibrate_iterations': False, 'max_depth': [3]},
+                                        {'recalibrate_iterations': True, 'gamma': [0]},
+                                        {'recalibrate_iterations': False, 'reg_alpha': [1]}]
+        trainer = SimpleTrainer(pipeline=None, model_wrapper=model)
+        trainer.validate_model = MagicMock(side_effect=[(1.0, rounds, None) for rounds in (3, 5, 7)])
+        trainer.get_pipeline = MagicMock()
+
+        with patch.object(default_grid_optimizer, 'GridSearchCV') as grid_search, \
+                patch.object(model, 'get_base_model') as get_base_model, \
+                patch.object(trainer, 'get_kfold_type'):
+            grid_search.return_value.best_params_ = {}
+            grid_search.return_value.best_score_ = -1.0
+            DefaultGridOptimizer(trainer, model).tune(None, None, 0.01)
+
+        self.assertEqual(3, trainer.validate_model.call_count)
+        self.assertEqual([3, 5, 7], [call.args[0] for call in get_base_model.call_args_list])
 
     def test_multiclass_auc(self):
         data, target = make_classification(n_samples=90, n_classes=3, n_informative=4, random_state=0)

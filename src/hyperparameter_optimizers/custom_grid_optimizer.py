@@ -19,16 +19,15 @@ class CustomGridOptimizer(HyperparameterOptimizer):
         """
         Calculates the best hyperparameters for the dataset by performing a grid search
         Trains a cross-validated model for each combination of hyperparameters, and picks the best based on
-        the trainer's metric
+        the trainer's metric.
+        Every combination is early stopped, so it gets its own round count: a fixed count would favour the capacity
+        (e.g. tree depth) that suits it. The 'recalibrate_iterations' flag of the grid space is therefore ignored.
         :param X:
         :param y:
         :param final_lr:
         :return:
         """
         self._reset_params()
-        # get optimal boost rounds
-        optimal_br = self.get_optimal_boost_rounds(X, y)
-
         index = 1
 
         # get a list of spaces to optimize using sequential steps
@@ -36,16 +35,13 @@ class CustomGridOptimizer(HyperparameterOptimizer):
 
             step_space = step_space.copy()
 
-            # recalibrate iteration if needed
-            if step_space['recalibrate_iterations']:
-                optimal_br = self.get_optimal_boost_rounds(X, y)
             # avoid to pass useless arguments to the model
             del step_space['recalibrate_iterations']
 
             log.info("Step {}".format(index))
             # grid search for best params and update the defaults
             self.params.update(
-                self.__do_grid_search(X, y, optimal_br, step_space)
+                self.__do_grid_search(X, y, step_space)
             )
             index += 1
 
@@ -53,8 +49,7 @@ class CustomGridOptimizer(HyperparameterOptimizer):
 
         return self.params
 
-    def __do_grid_search(self, X: DataFrame, y: Series, optimal_boosting_rounds: int, param_grid: dict,
-                         log_level=1) -> dict:
+    def __do_grid_search(self, X: DataFrame, y: Series, param_grid: dict, log_level=1) -> dict:
         """
         Trains cross-validated model for each combination of the provided hyperparameters, and picks the best based on
         the trainer's metric
@@ -82,8 +77,7 @@ class CustomGridOptimizer(HyperparameterOptimizer):
             full_params = self.params.copy()
             full_params.update(params)
 
-            accuracy, _, _ = self.trainer.validate_model(X, y, log_level=0, iterations=optimal_boosting_rounds,
-                                                         params=full_params)
+            accuracy, _, _ = self.trainer.validate_model(X, y, log_level=0, iterations=None, params=full_params)
             results.append((params, accuracy))
             if math.isnan(accuracy):
                 continue

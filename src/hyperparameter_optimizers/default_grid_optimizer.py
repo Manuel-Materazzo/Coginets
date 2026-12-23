@@ -31,6 +31,10 @@ class DefaultGridOptimizer(HyperparameterOptimizer):
         Trains a cross-validated model for each combination of hyperparameters, on the trainer's own folds, and picks
         the best based on the trainer's metric. The direction is not used: GridSearchCV knows which way is better
         for each metric.
+        GridSearchCV can't early stop each combination, so the round count is estimated once before every step (the
+        'recalibrate_iterations' flag of the grid space is ignored) and stays fixed within the step. Steps that change
+        capacity (e.g. tree depth) are therefore biased towards the values that suit that count: prefer
+        CustomGridOptimizer, which early stops every combination.
         :param log_level:
         :param X:
         :param y:
@@ -38,8 +42,6 @@ class DefaultGridOptimizer(HyperparameterOptimizer):
         :return:
         """
         self._reset_params()
-        # get optimal boost rounds
-        optimal_br = self.get_optimal_boost_rounds(X, y)
         index = 1
 
         # get a list of spaces to optimize using sequential steps
@@ -47,9 +49,8 @@ class DefaultGridOptimizer(HyperparameterOptimizer):
 
             step_space = step_space.copy()
 
-            # recalibrate iteration if needed
-            if step_space['recalibrate_iterations']:
-                optimal_br = self.get_optimal_boost_rounds(X, y)
+            # the previous step may have changed how many rounds are needed
+            optimal_br = self.get_optimal_boost_rounds(X, y)
             # avoid to pass useless arguments to the model
             del step_space['recalibrate_iterations']
 
