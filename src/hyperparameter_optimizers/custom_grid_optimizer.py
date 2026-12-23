@@ -12,7 +12,7 @@ from src.utils.logger import log
 
 class CustomGridOptimizer(HyperparameterOptimizer):
     def __init__(self, trainer: Trainer, model_wrapper: ModelWrapper,
-                 direction: OptimizationDirection = OptimizationDirection.MINIMIZE, seed: int = 0):
+                 direction: OptimizationDirection | None = None, seed: int = 0):
         super().__init__(trainer, model_wrapper, direction=direction, seed=seed)
 
     def tune(self, X: DataFrame, y: Series, final_lr: float) -> dict:

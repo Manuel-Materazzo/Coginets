@@ -13,7 +13,7 @@ from src.utils.logger import log
 
 class DefaultGridOptimizer(HyperparameterOptimizer):
     def __init__(self, trainer: Trainer, model_wrapper: ModelWrapper,
-                 direction: OptimizationDirection = OptimizationDirection.MINIMIZE, seed: int = 0):
+                 direction: OptimizationDirection | None = None, seed: int = 0):
         super().__init__(trainer, model_wrapper, direction=direction, seed=seed)
 
     def __get_full_pipeline(self, optimal_boosting_rounds: int) -> Pipeline:

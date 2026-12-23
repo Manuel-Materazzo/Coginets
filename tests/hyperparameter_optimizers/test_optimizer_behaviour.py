@@ -203,6 +203,57 @@ class TestOptimizerBehaviour(unittest.TestCase):
 
         self.assertEqual(4, optimizer.tune(None, None, 0.01)['max_depth'])
 
+    def test_direction_defaults_to_the_one_of_the_metric(self):
+        expected = {AccuracyMetric.MAE: OptimizationDirection.MINIMIZE,
+                    AccuracyMetric.MSE: OptimizationDirection.MINIMIZE,
+                    AccuracyMetric.RMSE: OptimizationDirection.MINIMIZE,
+                    AccuracyMetric.AUC: OptimizationDirection.MAXIMIZE,
+                    AccuracyMetric.Accuracy: OptimizationDirection.MAXIMIZE,
+                    AccuracyMetric.QWK: OptimizationDirection.MAXIMIZE}
+        for optimizer_class in MOCKED_OPTIMIZERS + (DefaultGridOptimizer,):
+            for metric, direction in expected.items():
+                with self.subTest(optimizer=optimizer_class.__name__, metric=metric.name):
+                    regression = metric in (AccuracyMetric.MAE, AccuracyMetric.MSE, AccuracyMetric.RMSE)
+                    model = XGBRegressorWrapper() if regression else XGBClassifierWrapper()
+                    trainer = SimpleTrainer(pipeline=None, model_wrapper=model, metric=metric)
+
+                    self.assertEqual(direction, optimizer_class(trainer, model).direction)
+
+    def test_classifier_without_direction_maximizes_auc(self):
+        def score(params):
+            return 0.9 if params['max_depth'] == 5 else 0.6
+
+        model = XGBClassifierWrapper()
+        model.get_grid_space = lambda: [{'recalibrate_iterations': False, 'max_depth': [1, 5]}]
+        optimizer = mocked_optimizer(CustomGridOptimizer, model, score=score)
+
+        self.assertEqual(5, optimizer.tune(None, None, 0.01)['max_depth'])
+        for optimizer_class in BAYESIAN_OPTIMIZERS:
+            with self.subTest(optimizer_class.__name__):
+                model = XGBClassifierWrapper()
+                model.get_bayesian_space = lambda: {'max_depth': hp.choice('max_depth', [1, 5])}
+                optimizer = mocked_optimizer(optimizer_class, model, score=score, trials=20)
+
+                self.assertEqual(5, optimizer.tune(None, None, 0.01)['max_depth'])
+
+    def test_explicit_direction_wins_over_the_metric(self):
+        model = XGBClassifierWrapper()
+        model.get_grid_space = lambda: [{'recalibrate_iterations': False, 'max_depth': [1, 5]}]
+        optimizer = mocked_optimizer(CustomGridOptimizer, model, score=lambda params: params['max_depth'],
+                                     direction=OptimizationDirection.MINIMIZE)
+
+        self.assertEqual(1, optimizer.tune(None, None, 0.01)['max_depth'])
+
+    def test_unknown_metric_direction_asks_for_an_explicit_one(self):
+        model = XGBRegressorWrapper()
+        trainer = SimpleTrainer(pipeline=None, model_wrapper=model)
+        trainer.metric = 'custom'
+
+        with self.assertRaisesRegex(ValueError, 'explicit direction'):
+            CustomGridOptimizer(trainer, model)
+        optimizer = CustomGridOptimizer(trainer, model, OptimizationDirection.MAXIMIZE, 3)
+        self.assertEqual((OptimizationDirection.MAXIMIZE, 3), (optimizer.direction, optimizer.seed))
+
     def test_custom_grid_keeps_current_params_without_valid_scores(self):
         starter = XGBRegressorWrapper().get_starter_params()
         for direction in OptimizationDirection:

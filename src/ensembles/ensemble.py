@@ -7,7 +7,7 @@ from pandas import DataFrame, Series
 
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
-from src.enums.optimization_direction import OptimizationDirection
+from src.enums.optimization_direction import OptimizationDirection, get_metric_direction
 from src.hyperparameter_optimizers.hp_optimizer import HyperparameterOptimizer
 from src.models.model_inference_wrapper import ModelInferenceWrapper
 from src.models.model_wrapper import ModelWrapper
@@ -34,8 +34,6 @@ class Ensemble(ModelInferenceWrapper):
     or probabilities when the metric is AUC.
     """
 
-    _MINIMIZED_METRICS = {AccuracyMetric.MAE, AccuracyMetric.MSE, AccuracyMetric.RMSE}
-
     def __init__(self, members: list[EnsembleMember]):
         if len(members) == 0:
             raise ValueError("An ensemble needs at least one member")
@@ -60,9 +58,7 @@ class Ensemble(ModelInferenceWrapper):
         """
         Returns whether the ensemble metric has to be minimized or maximized.
         """
-        if self.accuracy_metric in self._MINIMIZED_METRICS:
-            return OptimizationDirection.MINIMIZE
-        return OptimizationDirection.MAXIMIZE
+        return get_metric_direction(self.accuracy_metric)
 
     def validate_models_and_show_leaderboard(self, X: DataFrame, y: Series) -> float:
         """

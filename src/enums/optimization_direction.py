@@ -1,6 +1,28 @@
 from enum import Enum
 
+from src.enums.accuracy_metric import AccuracyMetric
+
 
 class OptimizationDirection(Enum):
     MINIMIZE = "MINIMIZE"
     MAXIMIZE = "MAXIMIZE"
+
+
+_METRIC_DIRECTIONS = {
+    AccuracyMetric.MAE: OptimizationDirection.MINIMIZE,
+    AccuracyMetric.MSE: OptimizationDirection.MINIMIZE,
+    AccuracyMetric.RMSE: OptimizationDirection.MINIMIZE,
+    AccuracyMetric.AUC: OptimizationDirection.MAXIMIZE,
+    AccuracyMetric.Accuracy: OptimizationDirection.MAXIMIZE,
+    AccuracyMetric.QWK: OptimizationDirection.MAXIMIZE,
+}
+
+
+def get_metric_direction(metric: AccuracyMetric) -> OptimizationDirection:
+    """
+    Returns whether the metric has to be minimized or maximized.
+    :raises ValueError: if the direction of the metric is not known.
+    """
+    if metric not in _METRIC_DIRECTIONS:
+        raise ValueError(f"Unknown optimization direction for metric {metric}: pass an explicit direction")
+    return _METRIC_DIRECTIONS[metric]

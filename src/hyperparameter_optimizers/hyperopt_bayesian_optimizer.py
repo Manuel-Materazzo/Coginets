@@ -10,7 +10,7 @@ from src.trainers.trainer import Trainer
 
 class HyperoptBayesianOptimizer(HyperparameterOptimizer):
     def __init__(self, trainer: Trainer, model_wrapper: ModelWrapper,
-                 direction: OptimizationDirection = OptimizationDirection.MINIMIZE, seed: int = 0):
+                 direction: OptimizationDirection | None = None, seed: int = 0):
         super().__init__(trainer, model_wrapper, direction=direction, seed=seed)
         self.y = None
         self.X = None

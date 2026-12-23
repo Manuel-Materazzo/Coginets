@@ -12,7 +12,7 @@ from src.trainers.trainer import Trainer
 
 class OptunaOptimizer(HyperparameterOptimizer):
     def __init__(self, trainer: Trainer, model_wrapper: ModelWrapper,
-                 direction: OptimizationDirection = OptimizationDirection.MINIMIZE, seed: int = 0,
+                 direction: OptimizationDirection | None = None, seed: int = 0,
                  distributed: bool = False):
         """
         :param distributed: run the trials in parallel processes with optuna_distributed.
