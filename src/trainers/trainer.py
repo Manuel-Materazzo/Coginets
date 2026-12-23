@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from src.utils.logger import log
-from src.utils.metrics import CLASSIFICATION_METRICS, REGRESSION_METRICS, Metric, needs_probabilities, score
+from src.utils.metrics import Metric, metric_fits_objective, needs_probabilities, score
 from src.utils.paths import get_target_dir
 
 
@@ -51,9 +51,7 @@ class Trainer(ABC):
         objective = model_wrapper.get_objective()
         if metric is None:
             metric = AccuracyMetric.MAE if objective == Objective.REGRESSION else AccuracyMetric.AUC
-        if objective == Objective.REGRESSION and metric not in REGRESSION_METRICS:
-            raise ValueError(f"Metric {metric.value} is not compatible with {objective.value} objective")
-        if objective == Objective.CLASSIFICATION and metric not in CLASSIFICATION_METRICS:
+        if not metric_fits_objective(metric, objective):
             raise ValueError(f"Metric {metric.value} is not compatible with {objective.value} objective")
 
         self.pipeline: DTPipeline = pipeline

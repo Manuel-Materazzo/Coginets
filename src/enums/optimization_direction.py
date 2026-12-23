@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import Any
 
 from src.enums.accuracy_metric import AccuracyMetric
 
@@ -23,11 +24,14 @@ _METRIC_DIRECTIONS = {
 }
 
 
-def get_metric_direction(metric: AccuracyMetric) -> OptimizationDirection:
+def get_metric_direction(metric: Any) -> OptimizationDirection:
     """
-    Returns whether the metric has to be minimized or maximized.
+    Returns whether the metric has to be minimized or maximized: a custom metric's own direction, or the known
+    direction of an AccuracyMetric.
     :raises ValueError: if the direction of the metric is not known.
     """
+    if isinstance(getattr(metric, 'direction', None), OptimizationDirection):
+        return metric.direction
     if metric not in _METRIC_DIRECTIONS:
         raise ValueError(f"Unknown optimization direction for metric {metric}: pass an explicit direction")
     return _METRIC_DIRECTIONS[metric]

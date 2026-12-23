@@ -9,12 +9,14 @@ from sklearn.metrics import accuracy_score, cohen_kappa_score, f1_score, log_los
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.enums.optimization_direction import OptimizationDirection, get_metric_direction
+from src.hyperparameter_optimizers.optuna_optimizer import OptunaOptimizer
 from src.models.catboost_classifier import CatBoostClassifierWrapper
+from src.models.hgb_regressor import HGBRegressorWrapper
 from src.models.lgbm_classifier import LGBMClassifierWrapper
 from src.models.lgbm_regressor import LGBMRegressorWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
 from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
-from src.utils.metrics import CLASSIFICATION_METRICS, REGRESSION_METRICS, needs_probabilities, score, \
+from src.utils.metrics import CLASSIFICATION_METRICS, REGRESSION_METRICS, CustomMetric, needs_probabilities, score, \
     to_metric_output
 from tests.ensembles.test_ensemble_behaviour import NumericPipeline, make_data
 
@@ -104,3 +106,63 @@ class TestMetrics(unittest.TestCase):
                          'MultiClass')
         self.assertEqual(CatBoostClassifierWrapper._eval_metric_name(AccuracyMetric.F1, three_classes),
                          'TotalF1:average=Macro')
+
+
+def median_error(y_true, y_pred):
+    return float(np.median(np.abs(np.asarray(y_true) - np.asarray(y_pred))))
+
+
+MEDIAN_ERROR = CustomMetric('MedAE', median_error, OptimizationDirection.MINIMIZE, Objective.REGRESSION,
+                            eval_metrics={'xgboost': 'mae'})
+
+
+class TestCustomMetric(unittest.TestCase):
+
+    def test_custom_metric_scores_oof(self):
+        X, y = make_data()
+        trainer = AccurateCrossTrainer(NumericPipeline(X), XGBRegressorWrapper(early_stopping_rounds=3),
+                                       metric=MEDIAN_ERROR, n_splits=3)
+
+        accuracy, _, comparisons = trainer.validate_model(X, y, log_level=0, output_prediction_comparison=True,
+                                                          params={'learning_rate': 0.3})
+
+        folds = np.array_split(np.arange(len(comparisons)), 3)
+        expected = np.mean([median_error(comparisons['real_values'].iloc[fold], comparisons['predictions'].iloc[fold])
+                            for fold in folds])
+        self.assertAlmostEqual(accuracy, expected)
+        self.assertEqual(MEDIAN_ERROR.value, 'MedAE')
+
+    def test_custom_metric_direction(self):
+        X, y = make_data()
+        trainer = AccurateCrossTrainer(NumericPipeline(X), XGBRegressorWrapper(), metric=MEDIAN_ERROR)
+
+        self.assertIs(get_metric_direction(MEDIAN_ERROR), OptimizationDirection.MINIMIZE)
+        self.assertIs(OptunaOptimizer(trainer, trainer.model_wrapper).direction, OptimizationDirection.MINIMIZE)
+
+    def test_custom_metric_watched_by_early_stopping(self):
+        X, y = make_data()
+        model = XGBRegressorWrapper(early_stopping_rounds=3)
+
+        model.train_until_optimal(X.iloc[:90], X.iloc[90:], y.iloc[:90], y.iloc[90:],
+                                  model.with_eval_metric({}, MEDIAN_ERROR))
+
+        self.assertEqual(next(iter(model.get_loss()['validation_0'])), 'mae')
+
+    def test_custom_metric_without_library_name_keeps_default(self):
+        self.assertIsNone(LGBMRegressorWrapper._eval_metric_name(MEDIAN_ERROR, pd.Series([1.0, 2.0])))
+
+    def test_custom_metric_objective_mismatch_raises(self):
+        X, _ = make_data()
+        classification_metric = CustomMetric('odd', median_error, OptimizationDirection.MAXIMIZE,
+                                             Objective.CLASSIFICATION)
+        with self.assertRaises(ValueError):
+            AccurateCrossTrainer(NumericPipeline(X), XGBRegressorWrapper(), metric=classification_metric)
+
+    def test_hgb_watches_custom_metric(self):
+        X, y = make_data()
+        model = HGBRegressorWrapper(early_stopping_rounds=3)
+
+        model.train_until_optimal(X.iloc[:90], X.iloc[90:], y.iloc[:90], y.iloc[90:],
+                                  model.with_eval_metric({}, MEDIAN_ERROR))
+
+        self.assertEqual(next(iter(model.get_loss()['validation_0'])), 'MedAE')

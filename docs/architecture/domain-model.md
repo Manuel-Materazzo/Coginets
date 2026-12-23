@@ -59,6 +59,8 @@ erDiagram
 
 A trainer refuses a metric that does not match its objective. Labels come from probabilities: the positive class above 0.5 for binary targets, the most probable class for multiclass ones. One module scores every metric, so trainers, ensembles, grid search and early stopping agree.
 
+A **custom metric** can stand in for any of these: a name, a scoring function, a direction, the objective it judges, whether it takes probabilities, and optionally the name of an equivalent early stopping metric for each library. Libraries without one keep the default of their training loss, except histogram gradient boosting, which scores every round with the function itself. The function is saved with trainers and models, so it must be defined at module level (no lambdas).
+
 ## States
 
 ```mermaid

@@ -6,9 +6,11 @@ from sklearn.preprocessing import StandardScaler
 
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
+from src.models.eval_metric import custom_eval_name
 from src.models.overrides.tabnet_regressor_override import TabNetRegressorOverride
 from src.models.overrides.to_numpy import to_numpy
 from src.models.tabnet_base import TabNetBaseWrapper
+from src.utils.metrics import CustomMetric
 
 
 class TabNetRegressorWrapper(TabNetBaseWrapper):
@@ -36,6 +38,9 @@ class TabNetRegressorWrapper(TabNetBaseWrapper):
         self._target_scaler = StandardScaler().fit(to_numpy(y).reshape(-1, 1))
 
     def _get_eval_metric(self, y: Any, metric: AccuracyMetric | None = None) -> list[str]:
+        if isinstance(metric, CustomMetric):
+            name = custom_eval_name(metric, 'tabnet')
+            return [name] if name else self._get_eval_metric(y)
         # the target is standardized, so log-scale metrics can't be watched; R2 stops on the same epoch as RMSE
         return [{AccuracyMetric.MAE: 'mae', AccuracyMetric.MSE: 'mse'}.get(metric, 'rmse')]
 

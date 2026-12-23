@@ -7,8 +7,10 @@ from hyperopt import hp
 from lightgbm import early_stopping
 
 from src.enums.accuracy_metric import AccuracyMetric
-from src.models.eval_metric import add_eval_metric, is_multiclass, split_eval_metric, with_default_seed
+from src.models.eval_metric import add_eval_metric, custom_eval_name, is_multiclass, split_eval_metric, \
+    with_default_seed
 from src.models.model_wrapper import ModelWrapper
+from src.utils.metrics import CustomMetric
 
 
 class LGBMBaseWrapper(ModelWrapper):
@@ -38,6 +40,8 @@ class LGBMBaseWrapper(ModelWrapper):
 
     @staticmethod
     def _eval_metric_name(metric: AccuracyMetric, y: Any) -> str | None:
+        if isinstance(metric, CustomMetric):
+            return custom_eval_name(metric, 'lightgbm')
         multiclass = is_multiclass(y)
         return {
             AccuracyMetric.MAE: 'l1',

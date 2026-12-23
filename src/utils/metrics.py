@@ -3,6 +3,8 @@ Scoring for every trainer metric: the value of a metric, whether it judges proba
 predictions are turned into what the metric judges. Trainers, ensembles and wrappers share these functions.
 """
 import math
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -11,8 +13,34 @@ from sklearn.metrics import accuracy_score, cohen_kappa_score, f1_score, log_los
 
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
+from src.enums.optimization_direction import OptimizationDirection
 
-Metric = AccuracyMetric
+
+@dataclass(frozen=True, eq=False)
+class CustomMetric:
+    """
+    A user-defined metric, accepted wherever an AccuracyMetric is.
+    :param name: shown in logs and loss histories.
+    :param fn: fn(y_true, y_pred) -> float. Define it at module level, so that trainers and models can be pickled.
+    :param direction: whether lower or higher is better.
+    :param objective: the objective it judges.
+    :param needs_probabilities: whether fn takes probabilities (positive class for binary targets) instead of labels.
+    :param eval_metrics: early stopping name per library, keyed 'xgboost', 'lightgbm', 'catboost' or 'tabnet'.
+        A library without one keeps the default metric of its training loss.
+    """
+    name: str
+    fn: Callable[[Any, Any], float]
+    direction: OptimizationDirection
+    objective: Objective
+    needs_probabilities: bool = False
+    eval_metrics: Mapping[str, str] | None = None
+
+    @property
+    def value(self) -> str:
+        return self.name
+
+
+Metric = AccuracyMetric | CustomMetric
 
 REGRESSION_METRICS = frozenset({AccuracyMetric.MAE, AccuracyMetric.MSE, AccuracyMetric.RMSE, AccuracyMetric.RMSLE,
                                 AccuracyMetric.MAPE, AccuracyMetric.R2})
@@ -22,10 +50,21 @@ CLASSIFICATION_METRICS = frozenset({AccuracyMetric.AUC, AccuracyMetric.Accuracy,
 _PROBABILITY_METRICS = frozenset({AccuracyMetric.AUC, AccuracyMetric.LogLoss})
 
 
+def metric_fits_objective(metric: Metric, objective: Objective) -> bool:
+    """
+    Whether the metric can judge models of the objective.
+    """
+    if isinstance(metric, CustomMetric):
+        return metric.objective == objective
+    return metric in (REGRESSION_METRICS if objective == Objective.REGRESSION else CLASSIFICATION_METRICS)
+
+
 def needs_probabilities(metric: Metric) -> bool:
     """
     Whether the metric judges class probabilities (AUC, log loss) rather than labels or values.
     """
+    if isinstance(metric, CustomMetric):
+        return metric.needs_probabilities
     return metric in _PROBABILITY_METRICS
 
 
@@ -36,6 +75,8 @@ def score(metric: Metric, y_true: Any, y_pred: Any) -> float:
     RMSLE clips negative predictions to 0. Binary F1 treats the larger label as the positive class; multiclass F1
     is the macro average.
     """
+    if isinstance(metric, CustomMetric):
+        return float(metric.fn(y_true, y_pred))
     match metric:
         case AccuracyMetric.MAE:
             return mean_absolute_error(y_true, y_pred)

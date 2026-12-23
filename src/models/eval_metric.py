@@ -31,5 +31,13 @@ def with_default_seed(params: dict, aliases: tuple[str, ...] = ()) -> dict:
     return {'random_state': 0, **params}
 
 
+def custom_eval_name(metric: Any, library: str) -> str | None:
+    """
+    The early stopping name a custom metric gives for the library ('xgboost', 'lightgbm', 'catboost' or 'tabnet'),
+    or None, also for built-in metrics.
+    """
+    return (getattr(metric, 'eval_metrics', None) or {}).get(library)
+
+
 def is_multiclass(y: Any) -> bool:
     return len(np.unique(np.asarray(y))) > 2
