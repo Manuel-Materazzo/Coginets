@@ -26,7 +26,6 @@ State as of 2026-12-23. Nothing here is implemented. The repository holds no com
 | Native model formats instead of pickles | Worth the per-library handling to remove code execution on load? |
 | One artifact bundle with a single save and load | Replace the separate files and manifest? |
 | Proper package name and project file instead of the `src` import root | Breaks existing forks and previously saved artifacts. |
-| Native categorical support in the models | Replaces ordinal encoding for the libraries that can do better. |
 | Multiclass ensembles | Needed for multiclass and ordinal (QWK) competitions. |
 | Tuning returns a result object (parameters, rounds, score, history) | Clearer than a bare parameter set; changes the optimizer contract. |
 | Plot helpers return figures instead of showing them | Better for notebooks and tests. |

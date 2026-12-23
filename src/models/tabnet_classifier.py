@@ -38,4 +38,4 @@ class TabNetClassifierWrapper(TabNetBaseWrapper):
         return ["logloss"] if is_multiclass(y) else ["auc"]
 
     def predict_proba(self, X: Any) -> np.ndarray:
-        return self._positive_class_proba(self.model.predict_proba(to_numpy(X)))
+        return self._positive_class_proba(self.model.predict_proba(self._features(X)))

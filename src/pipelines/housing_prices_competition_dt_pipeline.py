@@ -1,4 +1,3 @@
-import numpy as np
 from pandas import DataFrame, Series
 from sklearn.impute import SimpleImputer
 from sklearn.compose import ColumnTransformer
@@ -7,14 +6,8 @@ from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEnc
 from sklearn.base import BaseEstimator, TransformerMixin
 
 from src.pipelines.dt_pipeline import DTPipeline
+from src.pipelines.transformers import ToCategory, to_object
 from src.utils.logger import log
-
-
-def to_object(X: DataFrame) -> DataFrame:
-    """
-    Casts category, string and bool columns to object with NaN for missing values, as SimpleImputer expects.
-    """
-    return X.astype(object).where(X.notna(), np.nan)
 
 
 # In these columns a missing value means the house has no such thing, see resources/data_description.txt.
@@ -63,7 +56,12 @@ class FunctionalImputer(TransformerMixin, BaseEstimator, auto_wrap_output_keys=N
 
 
 class HousingPricesCompetitionDTPipeline(DTPipeline):
-    def __init__(self, X: DataFrame):
+    def __init__(self, X: DataFrame, native_categorical: bool = False):
+        """
+        :param native_categorical: give the categories to the model as category columns (missing values stay
+            missing) instead of imputed ordinal codes. Not for TabNet.
+        """
+        self.native_categorical = native_categorical
         super().__init__(X)
 
     def build_pipeline(self) -> Pipeline | ColumnTransformer:
@@ -77,11 +75,14 @@ class HousingPricesCompetitionDTPipeline(DTPipeline):
         numerical_transformer = SimpleImputer(strategy='median')
 
         # Preprocessing for categorical data
+        if getattr(self, 'native_categorical', False):
+            encoding_steps = [('category', ToCategory())]
+        else:
+            encoding_steps = [('imputer', SimpleImputer(strategy='most_frequent')), ('ordinal', categorical_encoder)]
         categorical_transformer = Pipeline(steps=[
             ('to_object', FunctionTransformer(to_object, feature_names_out='one-to-one')),
             ('absent', FunctionTransformer(fill_absent, feature_names_out='one-to-one')),
-            ('imputer', SimpleImputer(strategy='most_frequent')),
-            ('ordinal', categorical_encoder)
+            *encoding_steps
         ], memory=None)
 
         preprocessor = ColumnTransformer(transformers=[

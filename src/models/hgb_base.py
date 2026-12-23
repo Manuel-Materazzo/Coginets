@@ -41,9 +41,16 @@ class HGBBaseWrapper(ModelWrapper):
     def _get_model_class(self):
         """Returns the sklearn model class (HistGradientBoostingRegressor or HistGradientBoostingClassifier)."""
 
+    @staticmethod
+    def _model_params(params: dict) -> dict:
+        """
+        Seeded, and splitting pandas category columns natively (not the default of the pinned scikit-learn).
+        """
+        return {'categorical_features': 'from_dtype', **with_default_seed(params)}
+
     def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
         params, _ = split_eval_metric(params)
-        params = {**with_default_seed(params), 'max_iter': iterations, 'early_stopping': False}
+        params = {**self._model_params(params), 'max_iter': iterations, 'early_stopping': False}
         return self._get_model_class()(
             **params
         )
@@ -171,7 +178,7 @@ class HGBBaseWrapper(ModelWrapper):
 
     def _search_internal_holdout(self, train_X, train_y, params: dict) -> tuple[list[float], int]:
         model = self._get_model_class()(**{
-            **with_default_seed(params),
+            **self._model_params(params),
             'max_iter': self.get_max_rounds(params),
             'early_stopping': True,
             'n_iter_no_change': self.early_stopping_rounds,

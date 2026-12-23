@@ -31,4 +31,4 @@ class CatBoostClassifierWrapper(CatBoostBaseWrapper):
         return np.ravel(self.model.predict(X))
 
     def predict_proba(self, X: Any) -> np.ndarray:
-        return self._positive_class_proba(self.model.predict_proba(X))
+        return self._positive_class_proba(self.model.predict_proba(self._cast_categories(X)))

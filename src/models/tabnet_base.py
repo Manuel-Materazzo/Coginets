@@ -3,7 +3,7 @@ from typing import Any
 
 import numpy as np
 import torch
-from pandas import DataFrame
+from pandas import CategoricalDtype, DataFrame
 from hyperopt import hp
 
 from src.enums.accuracy_metric import AccuracyMetric
@@ -120,14 +120,27 @@ class TabNetBaseWrapper(ModelWrapper):
         eval_metric = (params or {}).get('eval_metric') or self._get_eval_metric(train_y, (params or {}).get(EVAL_METRIC_KEY))
         self._train(train_X, train_y,
                     max_epochs=self.max_rounds or 2000,
-                    eval_set=[(to_numpy(validation_X), self._prepare_target(validation_y))],
+                    eval_set=[(self._features(validation_X), self._prepare_target(validation_y))],
                     eval_name=['valid'],
                     eval_metric=[eval_metric] if isinstance(eval_metric, str) else eval_metric)
+
+    @staticmethod
+    def _features(X: Any) -> np.ndarray:
+        """
+        The features as a numeric array.
+        :raises ValueError: for category columns, which TabNet can't take: encode them as numbers in the pipeline.
+        """
+        if isinstance(X, DataFrame):
+            categories = [str(column) for column in X.columns if isinstance(X[column].dtype, CategoricalDtype)]
+            if categories:
+                raise ValueError(f"TabNet can't take category columns, encode them as numbers in the pipeline: "
+                                 f"{', '.join(categories)}")
+        return to_numpy(X)
 
     def _train(self, X: Any, y: Any, **fit_args: Any) -> None:
         batch_size = 1024
         self.model.fit(
-            X_train=to_numpy(X),
+            X_train=self._features(X),
             y_train=self._prepare_target(y),
             patience=self.early_stopping_rounds,
             batch_size=batch_size,
@@ -138,7 +151,7 @@ class TabNetBaseWrapper(ModelWrapper):
         )
 
     def predict(self, X: Any) -> np.ndarray:
-        return self.model.predict(to_numpy(X))
+        return self.model.predict(self._features(X))
 
     def get_best_iteration(self) -> int:
         if self._fitted_iterations is not None:

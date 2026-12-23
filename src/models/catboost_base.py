@@ -2,7 +2,7 @@ from abc import abstractmethod
 from typing import Any
 
 import numpy as np
-from pandas import DataFrame
+from pandas import CategoricalDtype, DataFrame
 from hyperopt import hp
 
 from src.enums.accuracy_metric import AccuracyMetric
@@ -25,7 +25,30 @@ class CatBoostBaseWrapper(ModelWrapper):
     def _get_model_class(self):
         """Returns the CatBoost model class (CatBoostRegressor or CatBoostClassifier)."""
 
+    @staticmethod
+    def _category_columns(X: Any) -> list:
+        if not isinstance(X, DataFrame):
+            return []
+        return [column for column in X.columns if isinstance(X[column].dtype, CategoricalDtype)]
+
+    @classmethod
+    def _cast_categories(cls, X: Any) -> Any:
+        """
+        CatBoost takes categories as strings or integers: category columns become strings, missing values 'nan'.
+        """
+        columns = cls._category_columns(X)
+        if not columns:
+            return X
+        X = X.copy()
+        for column in columns:
+            X[column] = X[column].astype(object).where(X[column].notna(), 'nan').astype(str)
+        return X
+
     def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
+        """
+        Without data, the model can't know the category columns: scikit-learn searches (the default grid) can't give
+        it category columns.
+        """
         params = {**self._seeded(params), 'iterations': iterations}
         return self._get_model_class()(
             **params,
@@ -100,7 +123,7 @@ class CatBoostBaseWrapper(ModelWrapper):
             silent=True
         )
 
-        self.model.fit(X, y, silent=True)
+        self.model.fit(self._cast_categories(X), y, cat_features=self._category_columns(X) or None, silent=True)
         self._fitted_iterations = int(iterations)
 
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
@@ -115,10 +138,11 @@ class CatBoostBaseWrapper(ModelWrapper):
             **params,
             silent=True
         )
-        self.model.fit(train_X, train_y, eval_set=[(validation_X, validation_y)], silent=True)
+        self.model.fit(self._cast_categories(train_X), train_y, cat_features=self._category_columns(train_X) or None,
+                       eval_set=[(self._cast_categories(validation_X), validation_y)], silent=True)
 
     def predict(self, X: Any) -> np.ndarray:
-        return self.model.predict(X)
+        return self.model.predict(self._cast_categories(X))
 
     def get_best_iteration(self) -> int:
         if self._fitted_iterations is not None:

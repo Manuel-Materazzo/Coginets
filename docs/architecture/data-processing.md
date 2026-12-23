@@ -39,12 +39,15 @@ The project's hook for cleaning that is not a fitted transformation. It modifies
 - The pipeline receives the target of the training rows when it is fitted, so supervised steps work.
 - Every statistic computed across rows (target or frequency encoding, group aggregates, ranks) belongs in the pipeline, not in the preprocessor, which sees validation rows.
 
-Two pipelines ship:
+Three pipelines ship:
 
 | Pipeline | Behaviour |
 |---|---|
-| House prices (example) | Fills a missing "Functional" rating with "typical". Where the dataset description says a missing category means the house has no such thing (pool, garage, basement, fence, alley and so on), it becomes its own category; other missing categories take the most frequent value. Missing numbers take the median (TabNet cannot take gaps), with an extra flag for street frontage, masonry area and garage year. Ordinal encoding with a reserved code for unseen categories. |
+| House prices (example) | Fills a missing "Functional" rating with "typical". Where the dataset description says a missing category means the house has no such thing (pool, garage, basement, fence, alley and so on), it becomes its own category; other missing categories take the most frequent value. Missing numbers take the median (TabNet cannot take gaps), with an extra flag for street frontage, masonry area and garage year. Ordinal encoding with a reserved code for unseen categories, or optionally native category columns (missing categories then stay missing). |
+| Generic | For any table. Missing numbers take the median (optional), optionally followed by standardization for linear models, neural networks and nearest neighbours. Missing categories become their own "missing" category (optional), then categories are encoded as ordinal codes (unseen ones get a reserved code), one-hot columns (unseen ones get all zeros) or native category columns (unseen ones become missing). |
 | Pass-through | No transformation. |
+
+**Native category columns** are pandas category columns with the categories seen when the pipeline was fitted ([ADR 0011](../adr/0011-native-categoricals-follow-pipeline-dtype.md)). XGBoost, LightGBM, CatBoost and histogram gradient boosting split on them directly; TabNet refuses them.
 
 ## Optional feature helpers
 

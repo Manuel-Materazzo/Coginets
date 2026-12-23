@@ -45,7 +45,7 @@ class TabNetRegressorWrapper(TabNetBaseWrapper):
         return [{AccuracyMetric.MAE: 'mae', AccuracyMetric.MSE: 'mse'}.get(metric, 'rmse')]
 
     def predict(self, X: Any) -> np.ndarray:
-        predictions = self.model.predict(to_numpy(X))
+        predictions = self.model.predict(self._features(X))
         if self._target_scaler is not None:
             predictions = self._target_scaler.inverse_transform(predictions)
         return predictions.reshape(-1)

@@ -30,6 +30,7 @@ Each has a regression and a classification variant.
 | Predict probability | Classification only: the positive-class probability for two classes, a full matrix for more. |
 | Loss history | Only after a training that had a validation set. |
 | Feature importance | Share of the total over all features, showing the 50 largest. |
+| Category columns | Pandas category columns from the pipeline are split on natively by XGBoost, LightGBM, CatBoost (given their names at fit, values as text) and histogram gradient boosting; TabNet refuses them with an error naming them. Scikit-learn searches (the default grid) can't pass them to CatBoost. |
 
 ## Early stopping metric
 

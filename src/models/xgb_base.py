@@ -56,8 +56,11 @@ class XGBBaseWrapper(ModelWrapper):
 
     @staticmethod
     def _seeded(params: dict | None) -> dict:
+        """
+        The params without the trainer's metric, seeded, and taking pandas category columns natively.
+        """
         params, _ = split_eval_metric(params)
-        return with_default_seed(params, ('seed',))
+        return {'enable_categorical': True, **with_default_seed(params, ('seed',))}
 
     def get_grid_space(self) -> list[dict]:
         return [
@@ -109,7 +112,8 @@ class XGBBaseWrapper(ModelWrapper):
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
         self._fitted_iterations = None
         params, metric = split_eval_metric(params)
-        params = {**with_default_seed(params, ('seed',)), 'n_estimators': self.get_max_rounds(params), 'early_stopping_rounds': self.early_stopping_rounds}
+        params = {'enable_categorical': True, **with_default_seed(params, ('seed',)),
+                  'n_estimators': self.get_max_rounds(params), 'early_stopping_rounds': self.early_stopping_rounds}
         if metric is not None and not any(key in params for key in ('eval_metric',)):
             name = self._eval_metric_name(metric, train_y)
             if name is not None:
