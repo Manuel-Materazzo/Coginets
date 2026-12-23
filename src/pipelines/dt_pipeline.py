@@ -9,7 +9,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
-from src.utils.json_utils import map_dtype
+from src.utils.json_utils import map_column
 from src.utils.logger import log
 from src.utils.paths import get_target_dir
 
@@ -21,7 +21,7 @@ def load_pipeline() -> 'DTPipeline':
 
 def save_data_model(X: DataFrame):
     config = {
-        "fields": {col: map_dtype(dtype) for col, dtype in X.dtypes.items()}
+        "fields": {col: map_column(X[col]) for col in X.columns}
     }
 
     target_dir = get_target_dir()

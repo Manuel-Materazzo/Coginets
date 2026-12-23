@@ -11,7 +11,7 @@ import pandas as pd
 from nltk.corpus import stopwords
 
 from src.utils import data_utils, text_transformation_utils
-from src.utils.json_utils import map_dtype
+from src.utils.json_utils import map_column, map_dtype
 from src.utils.data_utils import load_data
 from src.utils.logger import Logger
 from src.utils.text_transformation_utils import calculate_ari_score, calculate_clri_score, calculate_eflaw_score, \
@@ -48,6 +48,15 @@ class TestJsonUtils(unittest.TestCase):
 
     def test_map_unknown_dtype(self):
         self.assertEqual(map_dtype(pd.to_timedelta(pd.Series([1, 2])).dtype), 'str')
+
+
+    def test_map_column_by_content(self):
+        self.assertEqual(map_column(pd.Series([True, np.nan, False], dtype=object)), 'bool')
+        self.assertEqual(map_column(pd.Series([1, None, 2], dtype='category')), 'int')
+        self.assertEqual(map_column(pd.Series([1.5, None], dtype='category')), 'float')
+        self.assertEqual(map_column(pd.Series(['a', None], dtype='category')), 'str')
+        self.assertEqual(map_column(pd.Series(['True', np.nan])), 'str')
+        self.assertEqual(map_column(pd.Series([None, None], dtype=object)), 'str')
 
 
 class TestDataUtils(unittest.TestCase):

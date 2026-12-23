@@ -1,6 +1,21 @@
 import pandas as pd
 
 
+def map_column(column: pd.Series) -> str:
+    """
+    JSON-compatible type of a column. Object and category columns holding booleans or numbers, such as a
+    True/False column with blanks read from a CSV, are typed by their content.
+    :param column:
+    :return:
+    """
+    if isinstance(column.dtype, pd.CategoricalDtype):
+        content = pd.api.types.infer_dtype(column.cat.categories)
+        return {'boolean': 'bool', 'integer': 'int', 'floating': 'float'}.get(content, map_dtype(column.dtype))
+    if column.dtype == object and pd.api.types.infer_dtype(column, skipna=True) == 'boolean':
+        return 'bool'
+    return map_dtype(column.dtype)
+
+
 def map_dtype(dtype):
     """
     Map pandas dtypes to JSON-compatible types

@@ -18,11 +18,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, conlist, create_model
+from pydantic import BaseModel, ConfigDict, conlist, create_model
 
 from src.pipelines.dt_pipeline import DTPipeline
 from src.preprocessors.data_preprocessor import DataPreprocessor
@@ -37,6 +38,7 @@ _logger = logging.getLogger(__name__)
 def create_pydantic_data_model(model_config: dict[str, Any]) -> type[BaseModel]:
     """
     Builds the schema of one input row. Every field may be null or left out: the pipeline imputes it.
+    Unknown fields are rejected, so that a misspelled one isn't imputed.
     :param model_config: content of data-model.json.
     :raises ValueError: if a field has an unknown type.
     """
@@ -46,7 +48,7 @@ def create_pydantic_data_model(model_config: dict[str, Any]) -> type[BaseModel]:
             raise ValueError(f"Unknown type '{type_name}' of field '{name}' in the data model, "
                              f"expected one of: {', '.join(_FIELD_TYPES)}")
         fields[name] = (_FIELD_TYPES[type_name] | None, None)
-    return create_model('InputData', **fields)
+    return create_model('InputData', __config__=ConfigDict(extra='forbid'), **fields)
 
 
 def _to_dataframe(rows: list[BaseModel], field_types: dict[str, str]) -> pd.DataFrame:
@@ -57,6 +59,9 @@ def _to_dataframe(rows: list[BaseModel], field_types: dict[str, str]) -> pd.Data
             dataframe[name] = pd.to_datetime(dataframe[name])
         elif type_name in ('int', 'float') and dataframe[name].dtype == object:
             dataframe[name] = dataframe[name].astype('float64')
+        elif type_name in ('str', 'bool') and dataframe[name].dtype == object:
+            # training data marks missing values with NaN, which imputers don't treat like None
+            dataframe[name] = dataframe[name].where(dataframe[name].notna(), np.nan)
     return dataframe
 
 

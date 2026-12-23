@@ -24,6 +24,20 @@ from src.utils.paths import get_target_dir
 from tests.data_load import load_regression_data
 
 
+def _save_bundle(X: pd.DataFrame, y: pd.Series, target_dir: Path) -> tuple:
+    with mock.patch.dict(os.environ, {'COGINETS_TARGET_DIR': str(target_dir)}):
+        save_data_model(X)
+        preprocessor = EmptyDataPreprocessor()
+        preprocessor.save_preprocessor()
+        pipeline = HousingPricesCompetitionDTPipeline(X)
+        model = XGBRegressorWrapper()
+        model.fit(pipeline.fit_transform(X), y, iterations=10)
+        pipeline.save_pipeline()
+        save_model(model)
+        save_manifest()
+    return pipeline, model
+
+
 class TestApi(unittest.TestCase):
 
     @classmethod
@@ -32,17 +46,7 @@ class TestApi(unittest.TestCase):
         cls.X = X
         cls.target_dir = get_target_dir() / 'api'
 
-        with mock.patch.dict(os.environ, {'COGINETS_TARGET_DIR': str(cls.target_dir)}):
-            save_data_model(X)
-            preprocessor = EmptyDataPreprocessor()
-            preprocessor.save_preprocessor()
-            cls.pipeline = HousingPricesCompetitionDTPipeline(X)
-            cls.model = XGBRegressorWrapper()
-            cls.model.fit(cls.pipeline.fit_transform(X), y, iterations=10)
-            cls.pipeline.save_pipeline()
-            save_model(cls.model)
-            save_manifest()
-
+        cls.pipeline, cls.model = _save_bundle(X, y, cls.target_dir)
         cls.client = TestClient(create_app(cls.target_dir))
 
     def _rows(self, count: int) -> list[dict]:
@@ -95,6 +99,45 @@ class TestApi(unittest.TestCase):
     def test_invalid_requests_are_rejected(self):
         self.assertEqual(self.client.post('/predict', json=[]).status_code, 422)
         self.assertEqual(self.client.post('/predict', json=[{'LotArea': 'large'}]).status_code, 422)
+
+    def test_unknown_field_is_rejected(self):
+        row = self._rows(1)[0]
+        row['lotarea'] = row.pop('LotArea')
+
+        response = self.client.post('/predict', json=[row])
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()['detail'][0]['loc'], ['body', 0, 'lotarea'])
+
+    def test_predict_with_nullable_bool_and_int_category_columns(self):
+        X, y = load_regression_data()
+        flag = (y > y.median()).astype(object)
+        flag.iloc[::7] = np.nan
+        X = pd.DataFrame({'flag': flag, 'grade': X['OverallQual'].astype('category'), 'area': X['LotArea']})
+        target_dir = get_target_dir() / 'api-bool'
+        pipeline, model = _save_bundle(X, y, target_dir)
+        client = TestClient(create_app(target_dir))
+        training_rows = pd.DataFrame({'flag': pd.Series([True, False, np.nan], dtype=object),
+                                      'grade': pd.Categorical([7, 5, np.nan], categories=X['grade'].cat.categories),
+                                      'area': [9000, 9000, 9000]})
+        expected = model.predict(pipeline.transform(training_rows))
+        payload = [{'flag': True, 'grade': 7, 'area': 9000}, {'flag': False, 'grade': 5, 'area': 9000},
+                   {'flag': None, 'grade': None, 'area': 9000}]
+
+        together = client.post('/predict', json=payload)
+        alone = [client.post('/predict', json=[row]).json()[0] for row in payload]
+
+        self.assertEqual(together.status_code, 200, together.text)
+        np.testing.assert_allclose(together.json(), expected, rtol=1e-6)
+        np.testing.assert_allclose(alone, expected, rtol=1e-6)
+        self.assertNotAlmostEqual(expected[0], expected[1], delta=1000)
+
+    def test_missing_text_reaches_the_preprocessor_as_nan(self):
+        with mock.patch.object(EmptyDataPreprocessor, 'preprocess_data') as preprocess:
+            self.client.post('/predict', json=[{}])
+
+        frame = preprocess.call_args.args[0]
+        self.assertTrue(np.isnan(frame['MSZoning'].iloc[0]))
 
     def test_input_the_model_rejects_is_a_client_error(self):
         with self.assertLogs('src.api', logging.WARNING):
