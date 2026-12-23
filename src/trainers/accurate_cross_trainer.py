@@ -27,7 +27,8 @@ class AccurateCrossTrainer(Trainer):
 
     def validate_model(self, X: DataFrame, y: Series, log_level=2, iterations=None, params=None,
                        output_prediction_comparison=False,
-                       on_fold: Callable[[int, float], None] | None = None) -> tuple[float, int, DataFrame]:
+                       on_fold: Callable[[int, float], None] | None = None,
+                       keep_models: bool = False) -> tuple[float, int, DataFrame]:
         """
         Trains one model per fold (those of cv, or n_splits, 5 by default) by cross-validation.
         Data is split into folds, each model is trained on all folds but one and validated on the remaining one.
@@ -39,8 +40,9 @@ class AccurateCrossTrainer(Trainer):
 
         Every fold fits its own copy of the pipeline, except the last one, which fits the trainer's pipeline itself.
         After the call, the pipeline and the model are therefore both the ones of the last fold (not fitted on all
-        the data): use train_model for the final model.
+        the data): use final_model for the final model.
 
+        :param keep_models: keep a copy of every fold's fitted pipeline and model in fold_models, for final_model.
         :param output_prediction_comparison: whether to output a dataframe containing predictions and actual values.
         :param X:
         :param y:
@@ -53,6 +55,7 @@ class AccurateCrossTrainer(Trainer):
         oof_comparisons_dataframes = []
         cv_scores = []
         best_rounds = []
+        fold_models = []
 
         original_pipeline = self.pipeline
 
@@ -71,6 +74,10 @@ class AccurateCrossTrainer(Trainer):
 
                 if prediction_comparison is not None:
                     oof_comparisons_dataframes.append(prediction_comparison)
+                if keep_models:
+                    # the per-fold copies are not reused, only the trainer's own pipeline must be copied
+                    fold_models.append(self._fold_model(
+                        X.columns, None if self.pipeline is original_pipeline else self.pipeline))
 
                 best_rounds.append(best_iteration)
                 cv_scores.append(accuracy)
@@ -80,4 +87,15 @@ class AccurateCrossTrainer(Trainer):
         finally:
             self.pipeline = original_pipeline
 
-        return self._aggregate_cv_results(cv_scores, best_rounds, oof_comparisons_dataframes, log_level)
+        results = self._aggregate_cv_results(cv_scores, best_rounds, oof_comparisons_dataframes, log_level)
+        self._record_validation(X, y, params, results[1], fold_models if keep_models else None)
+        return results
+
+    def _refit_round_scale(self) -> float:
+        """
+        With the default K folds, each fold trained on (K-1)/K of the rows: a refit on all of them gets K/(K-1) times
+        the rounds. A custom splitter's training share is unknown, so it gets none.
+        """
+        if self.cv is not None or not self.n_splits or self.n_splits < 2:
+            return 1.0
+        return self.n_splits / (self.n_splits - 1)

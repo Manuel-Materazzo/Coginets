@@ -33,16 +33,25 @@ For time series without a suitable splitter, a helper cuts each series into cont
 
 The pipeline is fitted on the training rows of each fold only, and receives their target, so supervised encodings stay out of the validation rows. When training with early stopping or a fixed round count, the wrapper is first told the trainer's metric, so that it can watch it while stopping. Early stopping waits 100 rounds without improvement by default, and its round cap grows as the learning rate shrinks ([model wrappers](model-wrappers.md#contract)).
 
-Cross-validation returns the mean score, the mean best round count (rounded down) and, on request, the out-of-fold predictions. The final model is then refitted on all rows for that many rounds.
+Cross-validation returns the mean score, the mean best round count (rounded down) and, on request, the out-of-fold predictions. On request it also keeps a copy of every fold's fitted pipeline and model, as **fold models**.
+
+The trainer then builds the **final model**, in one of two ways:
+
+- **Fold average** (default): the fold models of the validation, averaged. Each fold model transforms rows with its own pipeline, so the transformation matches what its model was trained on. The kept fold models are reused when the last validation used the same rows and parameters, otherwise the trainer validates again.
+- **Refit**: one model trained on all rows for the mean best round count. After K-fold cross-validation the count is multiplied by K/(K−1), rounded up, because the refit sees that many more rows than each fold did (not with a custom splitter, whose training share is unknown, nor with a simple trainer).
+
+Final models **take raw rows**, as given to the trainer: they transform them themselves. Rows already transformed by the pipeline are refused with an error, rather than predicted wrongly. Regression models predict values. Classification models predict probabilities when the metric judges probabilities (AUC, log loss), and labels otherwise, with a 0.5 threshold for two classes and the most probable class for more; class probabilities are available for every classifier.
 
 ```mermaid
 flowchart TD
     A[Parameters] --> B{Round count given?}
     B -- no --> C[Each fold: stop early on validation]
     B -- yes --> D[Each fold: train exactly that many]
-    C --> E[Mean score and mean best round count]
+    C --> E[Mean score, mean best round count, fold models]
     D --> E
-    E --> F[Refit on all rows]
+    E --> F{Final model}
+    F -- fold average --> G[Average of the fold models]
+    F -- refit --> H[One model on all rows]
 ```
 
 ## Hyperparameter optimizers

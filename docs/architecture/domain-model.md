@@ -37,6 +37,8 @@ erDiagram
 | Fold | One train/validation split. |
 | Splitter | What produces the folds: chosen by objective and grouping, or supplied by the user. |
 | Out-of-fold prediction | The prediction for a row made by the model that did not train on it. |
+| Fold model | The pipeline fitted on one fold's training rows and the model(s) trained behind it. |
+| Final model | What predicts on new raw rows: the average of fold models, or one model refitted on all rows. |
 | Parameter set | Hyperparameters produced by an optimizer. |
 | Ensemble | Several members plus a combiner (weights or a meta-model). |
 | Artifact set | The files one training run leaves for inference. |

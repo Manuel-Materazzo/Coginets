@@ -1,3 +1,5 @@
+import copy
+import math
 import pickle
 
 import numpy as np
@@ -10,6 +12,7 @@ from sklearn.model_selection import KFold, StratifiedGroupKFold, StratifiedKFold
 
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
+from src.models.fitted_models import FoldAveragedModel, FoldModel
 from src.models.model_inference_wrapper import ModelInferenceWrapper
 from src.models.model_wrapper import ModelWrapper
 from src.pipelines.dt_pipeline import DTPipeline
@@ -17,6 +20,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any
 
+from src.utils.data_utils import data_fingerprint
 from src.utils.logger import log
 from src.utils.metrics import Metric, metric_fits_objective, needs_probabilities, score
 from src.utils.paths import get_target_dir
@@ -67,6 +71,12 @@ class Trainer(ABC):
         self.seed = seed
         self.n_splits = n_splits if cv is None else self._count_folds(cv)
         self.evals: list = []
+        # fold models of the last validation run with keep_models, and the (data, params) they were kept for
+        self.fold_models: list[FoldModel] = []
+        self._kept_key: tuple | None = None
+        self._kept_rounds: int | None = None
+        # mean best round count of the last validation
+        self.last_rounds: int | None = None
 
     @staticmethod
     def _count_folds(cv: Any) -> int | None:
@@ -223,7 +233,8 @@ class Trainer(ABC):
     @abstractmethod
     def validate_model(self, X: DataFrame, y: Series, log_level=1, iterations=None, params=None,
                        output_prediction_comparison=False,
-                       on_fold: Callable[[int, float], None] | None = None) -> tuple[float, int, DataFrame]:
+                       on_fold: Callable[[int, float], None] | None = None,
+                       keep_models: bool = False) -> tuple[float, int, DataFrame]:
         """
         Validates the model.
         :param X:
@@ -234,8 +245,68 @@ class Trainer(ABC):
         :param output_prediction_comparison:
         :param on_fold: called after each validation fold with its index and the mean score so far. It may raise to
             stop the validation, e.g. to prune a tuning trial.
+        :param keep_models: keep a copy of every fold's fitted pipeline and model in fold_models, for final_model.
         :return:
         """
+
+    def final_model(self, X: DataFrame, y: Series, params: dict | None = None, strategy: str = 'folds',
+                    scale_rounds: bool = True) -> FoldAveragedModel:
+        """
+        Builds the final model, which predicts from raw rows.
+        :param strategy: 'folds' averages the fold models of a validation (the kept ones when the last validation with
+            keep_models used the same data and params, otherwise a new validation). 'refit' trains one model on all
+            rows for the validated mean round count.
+        :param scale_rounds: for 'refit' after K-fold cross-validation, multiply the round count by K/(K-1), as the
+            refit sees that many more rows than each fold did.
+        :raises ValueError: for an unknown strategy.
+        """
+        if strategy not in ('folds', 'refit'):
+            raise ValueError(f"Unknown strategy {strategy!r}: use 'folds' or 'refit'")
+        if self._kept_key != self._validation_key(X, y, params):
+            self.validate_model(X, y, log_level=0, params=params, keep_models=True)
+
+        if strategy == 'folds':
+            folds = list(self.fold_models)
+        else:
+            rounds = self._kept_rounds
+            if scale_rounds:
+                rounds = math.ceil(rounds * self._refit_round_scale())
+            model, _ = self.train_model(X, y, iterations=max(1, rounds), params=params)
+            folds = [FoldModel(copy.deepcopy(self.pipeline), [copy.deepcopy(model)], list(X.columns),
+                               self.model_wrapper.get_objective())]
+        return FoldAveragedModel(folds, self.model_wrapper.get_objective(), self.metric, self._classes(y))
+
+    def _refit_round_scale(self) -> float:
+        """
+        How many times more rounds a refit on all rows gets than the validated mean.
+        """
+        return 1.0
+
+    @staticmethod
+    def _validation_key(X: DataFrame, y: Series, params: dict | None) -> tuple:
+        return data_fingerprint(X, y), dict(params or {})
+
+    def _classes(self, y: Series) -> np.ndarray | None:
+        return np.unique(y) if self.model_wrapper.get_objective() == Objective.CLASSIFICATION else None
+
+    def _fold_model(self, columns: Any, fitted_pipeline: DTPipeline | None = None) -> FoldModel:
+        """
+        A copy of the fitted pipeline (the trainer's own unless given) and of the fitted model, as a fold model.
+        """
+        pipeline = fitted_pipeline if fitted_pipeline is not None else copy.deepcopy(self.pipeline)
+        return FoldModel(pipeline, [copy.deepcopy(self.model_wrapper)], list(columns),
+                         self.model_wrapper.get_objective())
+
+    def _record_validation(self, X: DataFrame, y: Series, params: dict | None, rounds: int,
+                           fold_models: list[FoldModel] | None) -> None:
+        """
+        Remembers the round count of a validation, and its fold models when they were kept.
+        """
+        self.last_rounds = rounds
+        if fold_models is not None:
+            self.fold_models = fold_models
+            self._kept_rounds = rounds
+            self._kept_key = self._validation_key(X, y, params)
 
     def _aggregate_cv_results(self, cv_scores: list, best_rounds: list, oof_comparisons_dataframes: list,
                               log_level: int) -> tuple[float, int, DataFrame]:

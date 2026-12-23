@@ -36,7 +36,8 @@ class SimpleTrainer(Trainer):
 
     def validate_model(self, X: DataFrame, y: Series, log_level=1, iterations=None, params=None,
                        output_prediction_comparison=False,
-                       on_fold: Callable[[int, float], None] | None = None) -> tuple[float, int, DataFrame]:
+                       on_fold: Callable[[int, float], None] | None = None,
+                       keep_models: bool = False) -> tuple[float, int, DataFrame]:
         """
         Trains a Model on the provided training data by splitting it into training and validation sets.
         When no iterations are provided, uses early stopping and returns the optimal number of iterations
@@ -55,6 +56,8 @@ class SimpleTrainer(Trainer):
             output_prediction_comparison=output_prediction_comparison)
         if on_fold is not None:
             on_fold(0, accuracy)
+        self._record_validation(X, y, params, best_iteration,
+                                [self._fold_model(X.columns)] if keep_models else None)
         if log_level > 0:
             log.result("Validation {}".format(self.metric.value), accuracy)
 
