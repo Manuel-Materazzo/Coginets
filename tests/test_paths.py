@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +35,17 @@ class TestTargetDir(unittest.TestCase):
             self.assertEqual(get_target_dir(), Path('first'))
             os.environ['COGINETS_TARGET_DIR'] = 'second'
             self.assertEqual(get_target_dir(), Path('second'))
+
+    def test_unittest_runner_is_redirected_without_conftest(self):
+        environment = {key: value for key, value in os.environ.items() if key != 'COGINETS_TARGET_DIR'}
+        code = 'import tests; from src.utils.paths import get_target_dir; print(get_target_dir())'
+
+        output = subprocess.run([sys.executable, '-c', code], cwd=_REPO_TARGET_DIR.parent, env=environment,
+                                capture_output=True, text=True, check=True).stdout
+
+        target_dir = Path(output.strip())
+        self.assertNotEqual(_REPO_TARGET_DIR, target_dir)
+        self.assertFalse(target_dir.exists())
 
     def test_saves_do_not_touch_repo_target(self):
         X = pd.DataFrame({'a': [1, 2], 'b': ['x', 'y']})
