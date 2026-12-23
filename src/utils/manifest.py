@@ -13,7 +13,10 @@ from pathlib import Path
 from src.utils.paths import get_target_dir
 
 MANIFEST_FILE = 'manifest.json'
-ARTIFACT_FILES = ('model.pkl', 'preprocessor.pkl', 'pipeline.pkl', 'data-model.json')
+REQUIRED_ARTIFACT_FILES = ('model.pkl', 'preprocessor.pkl', 'data-model.json')
+# only models that take transformed rows (saved before ADR 0010) need a separate pipeline
+OPTIONAL_ARTIFACT_FILES = ('pipeline.pkl',)
+ARTIFACT_FILES = REQUIRED_ARTIFACT_FILES + OPTIONAL_ARTIFACT_FILES
 _LIBRARIES = ('pandas', 'numpy', 'scikit-learn', 'xgboost', 'lightgbm', 'catboost', 'torch', 'pytorch-tabnet')
 
 _logger = logging.getLogger(__name__)
@@ -40,13 +43,15 @@ def _sha256(path: Path) -> str:
 
 def save_manifest() -> None:
     """
-    Writes manifest.json for the artifacts in the target directory. Call it after all of them are saved.
+    Writes manifest.json for the artifacts in the target directory: the required ones, and the optional ones present.
+    Call it after all of them are saved.
     """
     target_dir = get_target_dir()
     manifest = {
         'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'versions': _current_versions(),
-        'artifacts': {name: _sha256(target_dir / name) for name in ARTIFACT_FILES},
+        'artifacts': {name: _sha256(target_dir / name) for name in ARTIFACT_FILES
+                      if name in REQUIRED_ARTIFACT_FILES or (target_dir / name).is_file()},
     }
 
     with open(target_dir / MANIFEST_FILE, 'w') as file:
@@ -58,7 +63,8 @@ def verify_manifest(target_dir: Path) -> dict | None:
     Checks the artifacts in target_dir against its manifest, before they are loaded. Version differences and a
     missing manifest only log a warning.
     :return: the manifest, or None if there is none.
-    :raises ArtifactMismatchError: if an artifact is missing, not listed, or its hash differs.
+    :raises ArtifactMismatchError: if a required artifact is missing or not listed, or a listed one is missing or its
+        hash differs.
     """
     path = target_dir / MANIFEST_FILE
     if not path.exists():
@@ -68,7 +74,8 @@ def verify_manifest(target_dir: Path) -> dict | None:
     with open(path, 'r') as file:
         manifest = json.load(file)
 
-    mismatched = [name for name in ARTIFACT_FILES
+    listed = set(REQUIRED_ARTIFACT_FILES) | set(manifest['artifacts'])
+    mismatched = [name for name in ARTIFACT_FILES if name in listed
                   if not (target_dir / name).is_file() or manifest['artifacts'].get(name) != _sha256(target_dir / name)]
     if mismatched:
         raise ArtifactMismatchError(f"Artifacts in {target_dir} don't match {MANIFEST_FILE}: {', '.join(mismatched)}. "

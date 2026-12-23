@@ -18,8 +18,10 @@ from src.models.xgb_regressor import XGBRegressorWrapper
 from src.pipelines.dt_pipeline import save_data_model
 from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
 from src.preprocessors.empty_data_preprocessor import EmptyDataPreprocessor
+from src.trainers.accurate_cross_trainer import AccurateCrossTrainer
 from src.trainers.trainer import save_model
-from src.utils.manifest import ARTIFACT_FILES, ArtifactMismatchError, save_manifest
+from src.utils.manifest import ARTIFACT_FILES, OPTIONAL_ARTIFACT_FILES, REQUIRED_ARTIFACT_FILES, \
+    ArtifactMismatchError, save_manifest, verify_manifest
 from src.utils.paths import get_target_dir
 from tests.data_load import load_regression_data
 
@@ -36,6 +38,58 @@ def _save_bundle(X: pd.DataFrame, y: pd.Series, target_dir: Path) -> tuple:
         save_model(model)
         save_manifest()
     return pipeline, model
+
+
+def _save_raw_bundle(X: pd.DataFrame, y: pd.Series, target_dir: Path):
+    """
+    Saves a fold-averaged final model, which takes raw rows, and no pipeline.
+    """
+    with mock.patch.dict(os.environ, {'COGINETS_TARGET_DIR': str(target_dir)}):
+        save_data_model(X)
+        EmptyDataPreprocessor().save_preprocessor()
+        trainer = AccurateCrossTrainer(HousingPricesCompetitionDTPipeline(X), XGBRegressorWrapper(early_stopping_rounds=3),
+                                       n_splits=2)
+        model = trainer.final_model(X, y, params={'learning_rate': 0.3})
+        save_model(model)
+        save_manifest()
+    return model
+
+
+class TestRawRowApi(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        X, y = load_regression_data()
+        cls.X = X
+        cls.target_dir = get_target_dir() / 'api-raw'
+        shutil.rmtree(cls.target_dir, ignore_errors=True)
+
+        cls.model = _save_raw_bundle(X, y, cls.target_dir)
+        cls.client = TestClient(create_app(cls.target_dir))
+
+    def _rows(self, count: int) -> list[dict]:
+        return json.loads(self.X.head(count).to_json(orient='records'))
+
+    def test_raw_model_predicts(self):
+        response = self.client.post('/predict', json=self._rows(5))
+
+        self.assertEqual(response.status_code, 200, response.text)
+        np.testing.assert_allclose(response.json(), self.model.predict(self.X.head(5)), rtol=1e-6)
+
+    def test_single_row_matches_batch(self):
+        batch = self.client.post('/predict', json=self._rows(5)).json()
+        for k, row in enumerate(self._rows(5)):
+            with self.subTest(row=k):
+                single = self.client.post('/predict', json=[row])
+
+                self.assertEqual(single.status_code, 200, single.text)
+                self.assertAlmostEqual(single.json()[0], batch[k], places=4)
+
+    def test_raw_bundle_has_no_pipeline_in_manifest(self):
+        manifest = verify_manifest(self.target_dir)
+
+        self.assertNotIn('pipeline.pkl', manifest['artifacts'])
+        self.assertEqual(set(manifest['artifacts']), set(REQUIRED_ARTIFACT_FILES))
 
 
 class TestApi(unittest.TestCase):
@@ -161,6 +215,7 @@ class TestApi(unittest.TestCase):
 
         self.assertEqual(health['status'], 'ok')
         self.assertEqual(set(health['manifest']['artifacts']), set(ARTIFACT_FILES))
+        self.assertEqual(set(ARTIFACT_FILES), set(REQUIRED_ARTIFACT_FILES) | set(OPTIONAL_ARTIFACT_FILES))
         self.assertEqual(health['manifest']['versions']['pandas'], pd.__version__)
         for library in ('torch', 'pytorch-tabnet'):
             self.assertIsNotNone(health['manifest']['versions'][library])
@@ -173,6 +228,15 @@ class TestApi(unittest.TestCase):
         with mock.patch('pickle.load') as load, self.assertRaisesRegex(ArtifactMismatchError, 'model.pkl'):
             create_app(target_dir)
         load.assert_not_called()
+
+    def test_legacy_bundle_without_pipeline_refused(self):
+        target_dir = self._copy_bundle()
+        (target_dir / 'pipeline.pkl').unlink()
+        with mock.patch.dict(os.environ, {'COGINETS_TARGET_DIR': str(target_dir)}):
+            save_manifest()
+
+        with self.assertRaisesRegex(FileNotFoundError, 'pipeline.pkl'):
+            create_app(target_dir)
 
     def test_version_mismatch_warns(self):
         target_dir = self._copy_bundle()

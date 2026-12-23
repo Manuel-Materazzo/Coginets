@@ -1,6 +1,6 @@
 # 0005. Ensemble members share one pipeline; binary classification combines probabilities
 
-- **Status:** Accepted
+- **Status:** Superseded by [0010](0010-saved-models-take-raw-rows.md)
 - **Date:** 2026-12-23 (recorded retroactively)
 
 ## Context

@@ -49,20 +49,18 @@ with log.group("Hyperparameter Tuning"):
 
 with log.group("Model Evaluation"):
     log.info("Optimistic score: the parameters were tuned on these same folds")
-    _, boost_rounds, _ = trainer.validate_model(X, y, log_level=1, params=optimized_params)
+    trainer.validate_model(X, y, log_level=1, params=optimized_params, keep_models=True)
 
-with log.group("Full Training"):
-    complete_model, _ = trainer.train_model(X, y, iterations=boost_rounds, params=optimized_params)
-    log.success("Model trained")
+with log.group("Final Model"):
+    # the average of the fold models, each with its own fitted pipeline: it takes raw rows
+    final_model = trainer.final_model(X, y, params=optimized_params)
+    log.success("Model built")
 
 with log.group("Saving Artifacts"):
     preprocessor.save_preprocessor()
     log.success("Preprocessor saved")
 
-    pipeline.save_pipeline()
-    log.success("Pipeline saved")
-
-    save_model(complete_model)
+    save_model(final_model)
     log.success("Model saved")
 
     save_manifest()

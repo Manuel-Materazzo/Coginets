@@ -75,6 +75,7 @@ def create_app(target_dir: Path | str | None = None) -> FastAPI:
     Loads the artifacts and builds the inference app.
     :param target_dir: directory with the artifacts, get_target_dir() if None.
     :raises ArtifactMismatchError: if the artifacts don't match their manifest.
+    :raises FileNotFoundError: if a model that takes transformed rows has no pipeline.pkl.
     """
     target_dir = Path(target_dir) if target_dir is not None else get_target_dir()
     max_batch = int(os.environ.get('COGINETS_MAX_BATCH', '1000'))
@@ -83,7 +84,12 @@ def create_app(target_dir: Path | str | None = None) -> FastAPI:
     manifest = verify_manifest(target_dir)
     model = _load_pickle(target_dir / 'model.pkl')
     preprocessor: DataPreprocessor = _load_pickle(target_dir / 'preprocessor.pkl')
-    pipeline: DTPipeline = _load_pickle(target_dir / 'pipeline.pkl')
+    # models saved before ADR 0010 take transformed rows, and come with the pipeline in a file of their own
+    pipeline: DTPipeline | None = None
+    if not getattr(model, 'takes_raw_rows', False):
+        if not (target_dir / 'pipeline.pkl').is_file():
+            raise FileNotFoundError(f"The model in {target_dir} takes transformed rows, but pipeline.pkl is missing")
+        pipeline = _load_pickle(target_dir / 'pipeline.pkl')
     with open(target_dir / 'data-model.json', 'r') as file:
         config = json.load(file)
 
@@ -109,8 +115,9 @@ def create_app(target_dir: Path | str | None = None) -> FastAPI:
         try:
             dataframe = _to_dataframe(datas, config['fields'])
             preprocessor.preprocess_data(dataframe)
-            processed_data = pipeline.transform(dataframe)
-            return model.predict(processed_data).tolist()
+            if pipeline is not None:
+                dataframe = pipeline.transform(dataframe)
+            return np.asarray(model.predict(dataframe)).tolist()
         except (ValueError, OverflowError):
             _logger.warning("Rejected prediction input", exc_info=True)
             raise HTTPException(status_code=400, detail="Invalid input data")

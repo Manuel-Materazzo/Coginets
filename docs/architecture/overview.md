@@ -57,9 +57,9 @@ flowchart LR
 1. Load the example dataset and record the input schema from the raw columns.
 2. Run the preprocessor, then build the pipeline from the resulting columns.
 3. Tune a gradient-boosting regressor with a grid search, judged by cross-validation.
-4. Cross-validate the winner to learn how many boosting rounds to use.
-5. Refit pipeline and model on all rows.
-6. Save preprocessor, pipeline and model, then write the manifest.
+4. Cross-validate the winner, keeping every fold's fitted pipeline and model.
+5. Build the final model: the average of the fold models, which takes raw rows.
+6. Save preprocessor and final model, then write the manifest.
 
 ### Train an ensemble (the second script)
 
@@ -71,13 +71,13 @@ Same start and end. In the middle, each member is tuned (if it has no fixed para
 sequenceDiagram
     participant C as Client
     participant A as API
-    participant P as Preprocessor and pipeline
+    participant P as Preprocessor
     participant M as Model or ensemble
     Note over A: At startup: verify manifest, then load artifacts
     C->>A: POST /predict with rows
     A->>A: Validate against the input schema
-    A->>P: Preprocess and transform
-    P->>M: Transformed table
+    A->>P: Preprocess
+    P->>M: Raw table (the model applies its fitted pipelines)
     M-->>A: Predictions
     A-->>C: List of numbers
 ```

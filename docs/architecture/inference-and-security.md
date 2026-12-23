@@ -12,6 +12,7 @@
 
 - The row schema is built at startup from the saved input schema.
 - Every field may be `null` or omitted; the pipeline imputes it.
+- The rows go through the preprocessor and then to the model, which transforms them with its own fitted pipelines. A model saved before [ADR 0010](../adr/0010-saved-models-take-raw-rows.md) gets them transformed by the saved pipeline instead; the server refuses to start if that file is missing.
 - Unknown fields are rejected, so a misspelled name is not silently imputed.
 - A request holds at least one row and at most the configured maximum ([Configuration](../operations/configuration.md)).
 
