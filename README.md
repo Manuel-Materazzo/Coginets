@@ -130,11 +130,13 @@ doesn't match it. If you save artifacts yourself, for example in a notebook, cal
 
 ## 🔄 Syncing with the base repository
 
-The `Pull and Merge from Coginets` workflow merges the base repository into a `conflict-resolution` branch and opens a
-pull request. Conflicts take the Coginets version, **except** for `src/main.py`, `src/main_ensemble.py`,
-`src/pipelines/`, `src/preprocessors/`, `resources/`, `.github/` and `README.md`, which are never changed: apply
-upstream changes there by hand. It needs the secrets `ACTIONS_PAT`, `GIT_USER_NAME` and `GIT_USER_EMAIL`. Merge the
-pull request with a merge commit, so that the next sync starts from it.
+The `Pull and Merge from Coginets` workflow merges the base repository into a new `sync/coginets-<run id>` branch and
+opens a pull request. Conflicts take the Coginets version, **except** for `src/main.py`, `src/main_ensemble.py`,
+`src/pipelines/housing_prices_competition_dt_pipeline.py`, `resources/`, `.github/` and `README.md`, which are never
+changed: apply upstream changes there by hand. Everything else, including the pipeline and preprocessor base classes,
+is merged, so add your own pipelines to `PROTECTED_PATHS` in the workflow if Coginets has a file with the same name.
+It needs the secrets `ACTIONS_PAT`, `GIT_USER_NAME` and `GIT_USER_EMAIL`. Merge the pull request with a merge commit,
+so that the next sync starts from it. Older sync pull requests can be closed once a newer one exists.
 
 ## 📄 License
 

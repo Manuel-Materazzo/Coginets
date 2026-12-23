@@ -17,11 +17,12 @@ env:
   PROTECTED_PATHS: >-
     src/main.py
     src/main_ensemble.py
-    src/pipelines/
-    src/preprocessors/
+    src/pipelines/housing_prices_competition_dt_pipeline.py
     resources/
     .github/
     README.md
+  # one branch per run, so that commits added to an earlier sync pull request are never overwritten
+  SYNC_BRANCH: sync/coginets-${{ github.run_id }}
 
 jobs:
   pull_and_merge:
@@ -54,7 +55,7 @@ jobs:
             exit 0
           fi
 
-          git checkout -B conflict-resolution
+          git checkout -b "$SYNC_BRANCH"
           # conflicting hunks take the Coginets version; a failure is fine only if the merge has started
           git merge --no-commit --no-ff -X theirs --allow-unrelated-histories coginets/master \
             || git rev-parse --verify MERGE_HEAD
@@ -85,12 +86,7 @@ jobs:
           GH_TOKEN: ${{ secrets.ACTIONS_PAT }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          git push --force-with-lease -u origin conflict-resolution
-
-          open_pr=$(gh pr list --repo "$REPOSITORY" --head conflict-resolution --base master --state open \
-            --json number --jq '.[].number')
-          if [ -z "$open_pr" ]; then
-            gh pr create --repo "$REPOSITORY" --head conflict-resolution --base master \
-              --title "Resolve merge conflicts or updates" \
-              --body "This PR resolves merge conflicts or includes updates that occurred during the sync."
-          fi
+          git push -u origin "$SYNC_BRANCH"
+          gh pr create --repo "$REPOSITORY" --head "$SYNC_BRANCH" --base master \
+            --title "Resolve merge conflicts or updates" \
+            --body "This PR resolves merge conflicts or includes updates that occurred during the sync."
