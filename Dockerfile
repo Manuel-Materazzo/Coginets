@@ -26,7 +26,8 @@ FROM base AS trainer
 
 COPY ./src /app/src
 COPY ./resources/train.csv /app/resources/train.csv
-RUN mkdir /app/target && chown coginets:coginets /app/target
+# /app too, because libraries write into the working directory (catboost creates catboost_info/)
+RUN mkdir /app/target && chown coginets:coginets /app /app/target
 
 USER coginets
 # one OpenMP thread per fit: the grid search already runs the fits in parallel, and in containers on many-core
