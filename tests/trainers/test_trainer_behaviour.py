@@ -187,7 +187,7 @@ class TestTrainerBehaviour(unittest.TestCase):
 
         self.assertIs(trainer.pipeline, pipeline)
 
-    def test_loss_plot_is_labelled_with_the_model_metric(self):
+    def test_loss_plot_is_labelled_with_the_early_stopping_metric(self):
         X, y = make_data()
         trainer = make_trainer(AccurateCrossTrainer, X, y, metric=AccuracyMetric.MAE, n_splits=2)
         trainer.validate_model(X, y, log_level=0)
@@ -196,7 +196,7 @@ class TestTrainerBehaviour(unittest.TestCase):
 
         axes = plt.gcf().axes[0]
 
-        self.assertEqual(axes.get_ylabel(), 'rmse')
+        self.assertEqual(axes.get_ylabel(), 'mae')
         self.assertEqual(len(axes.get_lines()), 2)
 
     def test_importance_plot_keeps_percentages_over_all_features(self):

@@ -1,6 +1,7 @@
 
 from catboost import CatBoostRegressor
 
+from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.models.catboost_regressor import CatBoostRegressorWrapper
 from tests.data_load import load_regression_data
@@ -10,6 +11,12 @@ from tests.models.model_wrapper_base import ModelWrapperBase
 class TestCatboostRegresor(ModelWrapperBase):
 
     contract_v2 = True
+
+    eval_metric_cases = (
+        (AccuracyMetric.MAE, 2, 'MAE'),
+        (AccuracyMetric.MSE, 2, 'RMSE'),
+        (AccuracyMetric.RMSE, 2, 'RMSE'),
+    )
 
     @classmethod
     def setUpClass(cls):

@@ -1,5 +1,6 @@
 from xgboost import XGBClassifier
 
+from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.models.xgb_classifier import XGBClassifierWrapper
 from tests.data_load import load_classification_data
@@ -9,6 +10,15 @@ from tests.models.model_wrapper_base import ModelWrapperBase
 class TestXGBClassifier(ModelWrapperBase):
 
     contract_v2 = True
+
+    eval_metric_cases = (
+        (AccuracyMetric.AUC, 2, 'auc'),
+        (AccuracyMetric.AUC, 3, 'auc'),
+        (AccuracyMetric.Accuracy, 2, 'error'),
+        (AccuracyMetric.Accuracy, 3, 'merror'),
+        (AccuracyMetric.QWK, 2, 'logloss'),
+        (AccuracyMetric.QWK, 3, 'mlogloss'),
+    )
 
     @classmethod
     def setUpClass(cls):

@@ -2,6 +2,7 @@ from typing import Any
 
 import numpy as np
 from pytorch_tabnet.tab_model import TabNetRegressor
+from sklearn.preprocessing import StandardScaler
 
 from src.models.overrides.to_numpy import to_numpy
 
@@ -37,16 +38,17 @@ class TabNetRegressorOverride(TabNetRegressor):
 
     def fit(self, X_train, y_train, eval_set=None, **kwargs):
         """
-        Same as TabNetRegressor.fit, but also accepts pandas DataFrames/Series.
+        Same as TabNetRegressor.fit, but also accepts pandas DataFrames/Series, and trains on the standardized target.
         """
         kwargs.setdefault('max_epochs', self.max_epochs)
         # batch normalization can't train on a last batch of a single row (1024 is pytorch-tabnet's batch size)
         single_row_batch = len(X_train) % kwargs.get('batch_size', 1024) == 1
         kwargs['drop_last'] = kwargs.get('drop_last', self.drop_last) or single_row_batch
+        self.target_scaler_ = StandardScaler().fit(_to_column(y_train))
         if eval_set is not None:
-            eval_set = [(to_numpy(X), _to_column(y)) for X, y in eval_set]
+            eval_set = [(to_numpy(X), self.target_scaler_.transform(_to_column(y))) for X, y in eval_set]
 
-        super().fit(to_numpy(X_train), _to_column(y_train), eval_set=eval_set, **kwargs)
+        super().fit(to_numpy(X_train), self.target_scaler_.transform(_to_column(y_train)), eval_set=eval_set, **kwargs)
 
     def predict(self, X: Any) -> np.ndarray:
-        return super().predict(to_numpy(X))
+        return self.target_scaler_.inverse_transform(super().predict(to_numpy(X)))

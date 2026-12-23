@@ -6,6 +6,8 @@ from pandas import DataFrame
 from hyperopt import hp
 from lightgbm import early_stopping
 
+from src.enums.accuracy_metric import AccuracyMetric
+from src.models.eval_metric import add_eval_metric, is_multiclass, split_eval_metric, with_default_seed
 from src.models.model_wrapper import ModelWrapper
 
 
@@ -19,14 +21,33 @@ class LGBMBaseWrapper(ModelWrapper):
         """Returns the LightGBM model class (LGBMRegressor or LGBMClassifier)."""
 
     def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
-        params = dict(params or {})
-        params.update({
-            'random_state': 0,
-            'n_estimators': iterations,
-        })
+        params = {**self._seeded(params), 'n_estimators': iterations}
         return self._get_model_class()(
             **{'verbose': -1, **params}
         )
+
+    def with_eval_metric(self, params: dict | None, metric: AccuracyMetric) -> dict:
+        """
+        Early stopping watches the metric, unless params already set one. Multiclass AUC is watched as AUC-mu, the
+        only multiclass AUC of LightGBM. QWK has no LightGBM equivalent: the default metric of the training loss is kept.
+        """
+        return add_eval_metric(params, metric)
+
+    @staticmethod
+    def _eval_metric_name(metric: AccuracyMetric, y: Any) -> str | None:
+        multiclass = is_multiclass(y)
+        return {
+            AccuracyMetric.MAE: 'l1',
+            AccuracyMetric.MSE: 'l2',
+            AccuracyMetric.RMSE: 'rmse',
+            AccuracyMetric.AUC: 'auc_mu' if multiclass else 'auc',
+            AccuracyMetric.Accuracy: 'multi_error' if multiclass else 'binary_error',
+        }.get(metric)
+
+    @staticmethod
+    def _seeded(params: dict | None) -> dict:
+        params, _ = split_eval_metric(params)
+        return with_default_seed(params, ('seed',))
 
     def get_grid_space(self) -> list[dict]:
         return [
@@ -47,12 +68,7 @@ class LGBMBaseWrapper(ModelWrapper):
         ]
 
     def fit(self, X, y, iterations, params=None):
-        params = params or {}
-        params = params.copy()
-        params.update({
-            'random_state': 0,
-            'n_estimators': iterations,
-        })
+        params = {**self._seeded(params), 'n_estimators': iterations}
 
         self.model = self._get_model_class()(
             **{'verbose': -1, **params}
@@ -63,12 +79,12 @@ class LGBMBaseWrapper(ModelWrapper):
 
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
         self._fitted_iterations = None
-        params = params or {}
-        params = params.copy()
-        params.update({
-            'random_state': 0,
-            'n_estimators': 2000,
-        })
+        params, metric = split_eval_metric(params)
+        params = {**with_default_seed(params, ('seed',)), 'n_estimators': 2000}
+        if metric is not None and not any(key in params for key in ('metric', 'metrics', 'metric_types')):
+            name = self._eval_metric_name(metric, train_y)
+            if name is not None:
+                params['metric'] = name
         self.model = self._get_model_class()(
             **{'verbose': -1, **params}
         )

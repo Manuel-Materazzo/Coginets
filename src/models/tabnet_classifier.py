@@ -3,7 +3,9 @@ from typing import Any
 import numpy as np
 from pytorch_tabnet.tab_model import TabNetClassifier
 
+from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
+from src.models.eval_metric import is_multiclass
 from src.models.overrides.tabnet_classifier_override import TabNetClassifierOverride
 from src.models.overrides.to_numpy import to_numpy
 from src.models.tabnet_base import TabNetBaseWrapper
@@ -23,9 +25,11 @@ class TabNetClassifierWrapper(TabNetBaseWrapper):
     def _prepare_target(self, y: Any) -> np.ndarray:
         return to_numpy(y)
 
-    def _get_eval_metric(self, y: Any) -> list[str]:
+    def _get_eval_metric(self, y: Any, metric: AccuracyMetric | None = None) -> list[str]:
+        if metric == AccuracyMetric.Accuracy:
+            return ["accuracy"]
         # pytorch-tabnet's AUC only supports binary targets
-        return ["logloss"] if len(np.unique(to_numpy(y))) > 2 else ["auc"]
+        return ["logloss"] if is_multiclass(y) else ["auc"]
 
     def predict_proba(self, X: Any) -> np.ndarray:
         return self._positive_class_proba(self.model.predict_proba(to_numpy(X)))

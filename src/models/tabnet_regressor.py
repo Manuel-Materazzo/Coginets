@@ -2,7 +2,9 @@ from typing import Any
 
 import numpy as np
 from pytorch_tabnet.tab_model import TabNetRegressor
+from sklearn.preprocessing import StandardScaler
 
+from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.models.overrides.tabnet_regressor_override import TabNetRegressorOverride
 from src.models.overrides.to_numpy import to_numpy
@@ -10,6 +12,12 @@ from src.models.tabnet_base import TabNetBaseWrapper
 
 
 class TabNetRegressorWrapper(TabNetBaseWrapper):
+    """
+    Trains on the standardized target (statistics of the training rows only) and predicts in the original scale.
+    """
+
+    # class default: wrappers pickled before target scaling have no scaler
+    _target_scaler: StandardScaler | None = None
 
     def _get_model_class(self):
         return TabNetRegressor
@@ -21,13 +29,32 @@ class TabNetRegressorWrapper(TabNetBaseWrapper):
         return Objective.REGRESSION
 
     def _prepare_target(self, y: Any) -> np.ndarray:
-        return to_numpy(y).reshape(-1, 1)
+        column = to_numpy(y).reshape(-1, 1)
+        return column if self._target_scaler is None else self._target_scaler.transform(column)
 
-    def _get_eval_metric(self, y: Any) -> list[str]:
-        return ["rmse"]
+    def _fit_target(self, y: Any) -> None:
+        self._target_scaler = StandardScaler().fit(to_numpy(y).reshape(-1, 1))
+
+    def _get_eval_metric(self, y: Any, metric: AccuracyMetric | None = None) -> list[str]:
+        return [metric.value.lower()] if metric is not None else ["rmse"]
 
     def predict(self, X: Any) -> np.ndarray:
-        return self.model.predict(to_numpy(X)).reshape(-1)
+        predictions = self.model.predict(to_numpy(X))
+        if self._target_scaler is not None:
+            predictions = self._target_scaler.inverse_transform(predictions)
+        return predictions.reshape(-1)
+
+    def get_loss(self) -> dict[str, dict[str, list[float]]]:
+        """
+        The validation history, converted from the standardized target back to the original scale.
+        """
+        loss = super().get_loss()
+        if self._target_scaler is None:
+            return loss
+        scale = float(self._target_scaler.scale_[0])
+        factors = {'mae': scale, 'rmse': scale, 'mse': scale ** 2}
+        return {dataset: {name: [value * factors.get(name, 1.0) for value in values] for name, values in curves.items()}
+                for dataset, curves in loss.items()}
 
     def predict_proba(self, X):
         raise NotImplementedError("predict_proba is not supported on regression models")

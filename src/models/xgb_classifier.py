@@ -17,7 +17,6 @@ class XGBClassifierWrapper(XGBBaseWrapper):
 
     def get_starter_params(self) -> dict:
         return {
-            'eval_metric': 'auc',
             'learning_rate': 0.1,
             'max_depth': 5,
             'min_child_weight': 1,

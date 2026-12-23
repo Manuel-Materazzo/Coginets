@@ -5,6 +5,8 @@ import numpy as np
 from pandas import DataFrame
 from hyperopt import hp
 
+from src.enums.accuracy_metric import AccuracyMetric
+from src.models.eval_metric import add_eval_metric, split_eval_metric, with_default_seed
 from src.models.model_wrapper import ModelWrapper
 
 
@@ -18,15 +20,35 @@ class CatBoostBaseWrapper(ModelWrapper):
         """Returns the CatBoost model class (CatBoostRegressor or CatBoostClassifier)."""
 
     def get_base_model(self, iterations: int, params: dict | None = None) -> Any:
-        params = dict(params or {})
-        params.update({
-            'random_state': 0,
-            'iterations': iterations,
-        })
+        params = {**self._seeded(params), 'iterations': iterations}
         return self._get_model_class()(
             **params,
             silent=True
         )
+
+    def with_eval_metric(self, params: dict | None, metric: AccuracyMetric) -> dict:
+        """
+        Early stopping watches the metric, unless params already set eval_metric. MSE is watched as RMSE, which stops
+        on the same round. Multiclass AUC is watched as AUC-mu, CatBoost's single-valued multiclass AUC. QWK is
+        CatBoost's WKappa (quadratic weights).
+        """
+        return add_eval_metric(params, metric)
+
+    @staticmethod
+    def _eval_metric_name(metric: AccuracyMetric, _y: Any) -> str | None:
+        return {
+            AccuracyMetric.MAE: 'MAE',
+            AccuracyMetric.MSE: 'RMSE',
+            AccuracyMetric.RMSE: 'RMSE',
+            AccuracyMetric.AUC: 'AUC',
+            AccuracyMetric.Accuracy: 'Accuracy',
+            AccuracyMetric.QWK: 'WKappa',
+        }.get(metric)
+
+    @staticmethod
+    def _seeded(params: dict | None) -> dict:
+        params, _ = split_eval_metric(params)
+        return with_default_seed(params, ('random_seed',))
 
     def get_grid_space(self) -> list[dict]:
         return [
@@ -57,12 +79,7 @@ class CatBoostBaseWrapper(ModelWrapper):
         }
 
     def fit(self, X, y, iterations, params=None):
-        params = params or {}
-        params = params.copy()
-        params.update({
-            'random_state': 0,
-            'iterations': iterations,
-        })
+        params = {**self._seeded(params), 'iterations': iterations}
 
         self.model = self._get_model_class()(
             **params,
@@ -74,13 +91,12 @@ class CatBoostBaseWrapper(ModelWrapper):
 
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
         self._fitted_iterations = None
-        params = params or {}
-        params = params.copy()
-        params.update({
-            'random_state': 0,
-            'iterations': 2000,
-            'early_stopping_rounds': self.early_stopping_rounds,
-        })
+        params, metric = split_eval_metric(params)
+        params = {**with_default_seed(params, ('random_seed',)), 'iterations': 2000, 'early_stopping_rounds': self.early_stopping_rounds}
+        if metric is not None and not any(key in params for key in ('eval_metric',)):
+            name = self._eval_metric_name(metric, train_y)
+            if name is not None:
+                params['eval_metric'] = name
         self.model = self._get_model_class()(
             **params,
             silent=True
@@ -100,7 +116,13 @@ class CatBoostBaseWrapper(ModelWrapper):
         if self.model is None:
             raise ValueError("No model has been fitted")
 
-        return self.model.evals_result_
+        # show_loss plots the first metric of the first dataset: put the one early stopping watched there
+        watched = str(self.model.get_params().get('eval_metric')).split(':')[0]
+        history = self.model.evals_result_
+        return {
+            dataset: dict(sorted(history[dataset].items(), key=lambda item: item[0].split(':')[0] != watched))
+            for dataset in sorted(history, key=lambda name: name != 'validation')
+        }
 
     def get_feature_importance(self, features) -> DataFrame:
         if self.model is None:

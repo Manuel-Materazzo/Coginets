@@ -1,5 +1,6 @@
 from lightgbm import LGBMRegressor
 
+from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.models.lgbm_regressor import LGBMRegressorWrapper
 from tests.data_load import load_regression_data
@@ -9,6 +10,12 @@ from tests.models.model_wrapper_base import ModelWrapperBase
 class TestLgmbRegresor(ModelWrapperBase):
 
     contract_v2 = True
+
+    eval_metric_cases = (
+        (AccuracyMetric.MAE, 2, 'l1'),
+        (AccuracyMetric.MSE, 2, 'l2'),
+        (AccuracyMetric.RMSE, 2, 'rmse'),
+    )
 
     @classmethod
     def setUpClass(cls):

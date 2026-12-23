@@ -11,6 +11,10 @@ class TabNetWrapperTests:
     """
 
     contract_v2 = True
+    seed_name = 'seed'
+
+    def _seed_of(self, model):
+        return model.seed
 
     def test_with_learning_rate(self):
         params = {**self.model.get_starter_params(), 'learning_rate': 0.5}

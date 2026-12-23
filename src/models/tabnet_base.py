@@ -6,6 +6,8 @@ import torch
 from pandas import DataFrame
 from hyperopt import hp
 
+from src.enums.accuracy_metric import AccuracyMetric
+from src.models.eval_metric import EVAL_METRIC_KEY, add_eval_metric, split_eval_metric
 from src.models.model_wrapper import ModelWrapper
 from src.models.overrides.to_numpy import to_numpy
 
@@ -28,8 +30,18 @@ class TabNetBaseWrapper(ModelWrapper):
         """Converts the target to the numpy shape expected by TabNet."""
 
     @abstractmethod
-    def _get_eval_metric(self, y: Any) -> list[str]:
+    def _get_eval_metric(self, y: Any, metric: AccuracyMetric | None = None) -> list[str]:
         """Returns the metric used for early stopping on the given training target."""
+
+    def _fit_target(self, y: Any) -> None:
+        """Learns from the training target whatever _prepare_target needs; by default nothing."""
+
+    def with_eval_metric(self, params: dict | None, metric: AccuracyMetric) -> dict:
+        """
+        Early stopping watches the metric, unless params already set eval_metric (a list, passed on to TabNet's fit).
+        Multiclass AUC is watched as log loss. QWK has no TabNet equivalent: the default metric is kept.
+        """
+        return add_eval_metric(params, metric)
 
     def with_learning_rate(self, params: dict, learning_rate: float) -> dict:
         """
@@ -42,7 +54,10 @@ class TabNetBaseWrapper(ModelWrapper):
 
     @staticmethod
     def _model_params(params: dict | None) -> dict:
-        params = {'seed': 0, **(params or {})}
+        params, _ = split_eval_metric(params)
+        # eval_metric is an argument of TabNet's fit(), not of its constructor
+        params.pop('eval_metric', None)
+        params = {'seed': 0, **params}
         # n_d and n_a are tuned together
         if 'n_d_n_a' in params:
             params['n_d'] = params['n_a'] = params.pop('n_d_n_a')
@@ -92,17 +107,20 @@ class TabNetBaseWrapper(ModelWrapper):
 
     def fit(self, X, y, iterations, params=None):
         self.model = self._get_model_class()(**self._model_params(params))
+        self._fit_target(y)
         self._train(X, y, max_epochs=iterations)
         self._fitted_iterations = int(iterations)
 
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
         self._fitted_iterations = None
         self.model = self._get_model_class()(**self._model_params(params))
+        self._fit_target(train_y)
+        eval_metric = (params or {}).get('eval_metric') or self._get_eval_metric(train_y, (params or {}).get(EVAL_METRIC_KEY))
         self._train(train_X, train_y,
                     max_epochs=2000,
                     eval_set=[(to_numpy(validation_X), self._prepare_target(validation_y))],
                     eval_name=['valid'],
-                    eval_metric=self._get_eval_metric(train_y))
+                    eval_metric=[eval_metric] if isinstance(eval_metric, str) else eval_metric)
 
     def _train(self, X: Any, y: Any, **fit_args: Any) -> None:
         batch_size = 1024

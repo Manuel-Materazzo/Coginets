@@ -6,6 +6,7 @@ import pandas as pd
 from sklearn.datasets import make_classification, make_regression
 from sklearn.model_selection import train_test_split
 
+from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
 
@@ -160,6 +161,52 @@ class ModelWrapperBase(unittest.TestCase):
                     predictions = self.model.predict(val_X)
                     self.assertIsInstance(predictions, np.ndarray)
                     self.assertEqual(predictions.shape, (len(val_X),))
+
+    @contract_test
+    def test_user_seed_survives(self):
+        X, y = self._synthetic_data()
+        train_X, val_X, train_y, val_y = train_test_split(X, y, random_state=0)
+        params = {**self.model.get_starter_params(), self.seed_name: 42}
+        params = self.model.with_eval_metric(params, self._default_metric())
+
+        self.model.fit(train_X, train_y, iterations=2, params=params)
+        self.assertEqual(self._seed_of(self.model.model), 42)
+        self.model.train_until_optimal(train_X, val_X, train_y, val_y, params)
+        self.assertEqual(self._seed_of(self.model.model), 42)
+        self.assertEqual(self._seed_of(self.model.get_base_model(2, params)), 42)
+
+        self.model.fit(train_X, train_y, iterations=2)
+        self.assertEqual(self._seed_of(self.model.model), 0)
+
+    @contract_test
+    def test_early_stopping_watches_the_trainer_metric(self):
+        for metric, n_classes, expected in self.eval_metric_cases:
+            with self.subTest(metric=metric, n_classes=n_classes):
+                X, y = self._synthetic_data(n_classes=n_classes)
+                data = train_test_split(X, y, random_state=0)
+                starter = self.model.get_starter_params()
+                params = self.model.with_eval_metric(starter, metric)
+
+                self.model.train_until_optimal(*data, params=params)
+
+                self.assertEqual(self._watched_metric(), expected)
+                self.assertNotIn('_eval_metric', starter)
+                # the params stay valid for the constructors and a training without validation rows
+                self.model.get_base_model(2, params).fit(data[0], data[2])
+                self.model.fit(data[0], data[2], iterations=2, params=params)
+
+    seed_name = 'random_state'
+    # (trainer metric, number of classes, name of the metric early stopping is expected to watch)
+    eval_metric_cases = ()
+
+    def _default_metric(self):
+        return AccuracyMetric.MAE if self.objective == Objective.REGRESSION else AccuracyMetric.AUC
+
+    def _seed_of(self, model):
+        return model.get_params()[self.seed_name]
+
+    def _watched_metric(self):
+        return next(iter(next(iter(self.model.get_loss().values()))))
 
     def _validation_curve(self):
         """
