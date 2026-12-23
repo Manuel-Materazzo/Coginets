@@ -1,0 +1,55 @@
+# Data processing
+
+Three stages turn a file into model input: loading, preprocessing and the transformation pipeline.
+
+```mermaid
+flowchart LR
+    File[CSV in resources] --> Load[Load: rename columns, drop rows without target and non-features]
+    Load --> Schema[Record input schema]
+    Schema --> Pre[Preprocess in place]
+    Pre --> Pipe[Pipeline: fit on training rows, apply to others]
+    Pipe --> Model
+```
+
+## Loading
+
+- `+` is spelled out as `plus`, so that signed names such as lags before and after stay distinct. Other characters than letters, digits and underscore become underscores, and leading or trailing underscores are removed.
+- Loading fails loudly if two columns end up with the same or an empty name, or if the target or a column to drop is missing.
+- Columns that are not features, such as a row id, can be named to be dropped. The bundled scripts drop the house id, so it is neither a model input nor part of the input schema, and the API rejects it as an unknown field.
+- The number of rows dropped for a missing target is logged, and rows whose features repeat an earlier row are counted in a warning, because copies spread over folds inflate scores.
+- Loading training and test files together is a separate option. It keeps only the features present in both, warns about the others, and also returns the test features in the same column order, plus the dropped columns (e.g. ids for a submission).
+
+## Train/test check
+
+An explicit helper that the user calls; nothing runs it automatically. It logs and returns the columns found on one side only, differing types, categories that only the test set has, and columns that are constant on one side only. On request it also runs adversarial validation: a quick classifier is cross-validated at telling training rows from test rows, and its score (0.5 means indistinguishable) is reported with the features that separate the two. It is off by default because it trains models. Row ids should be dropped first, since they separate the sets by themselves.
+
+## Input schema
+
+Recorded from the raw columns, **before** preprocessing, because API clients send raw data. Each column is integer, float, string, boolean or datetime. Columns holding booleans or numbers in a generic or categorical type are typed by their content.
+
+## Preprocessor
+
+The project's hook for cleaning that is not a fitted transformation. It modifies the table it receives, and its result must not depend on seeing other rows of the training set, since the API runs it on each request. The bundled one does nothing. Preprocessing must happen before the pipeline is built, so the pipeline sees the final columns.
+
+## Pipeline
+
+- Sorts columns by type into categorical (text, category, boolean) and numerical (numbers, excluding durations). Other types are reported, and pipelines that select by type drop them.
+- Produces named columns, which feature importance relies on. A custom step that cannot do this still works, with a warning that names may be lost.
+- Cross-validation fits a separate copy per fold, so nothing learned from validation rows leaks into training.
+- The pipeline receives the target of the training rows when it is fitted, so supervised steps work.
+- Every statistic computed across rows (target or frequency encoding, group aggregates, ranks) belongs in the pipeline, not in the preprocessor, which sees validation rows.
+
+Two pipelines ship:
+
+| Pipeline | Behaviour |
+|---|---|
+| House prices (example) | Fills a missing "Functional" rating with "typical". Where the dataset description says a missing category means the house has no such thing (pool, garage, basement, fence, alley and so on), it becomes its own category; other missing categories take the most frequent value. Missing numbers take the median (TabNet cannot take gaps), with an extra flag for street frontage, masonry area and garage year. Ordinal encoding with a reserved code for unseen categories. |
+| Pass-through | No transformation. |
+
+## Optional feature helpers
+
+Not used by the bundled scripts.
+
+- **Time:** calendar parts and cyclical (sine/cosine) encodings from dates, times or day counts. With day counts, weekday and month are approximate.
+- **Text:** cleaning (emoji, encoding errors, markup, links, handles, stop words) and three readability scores. Needs optional packages and a one-off stop-word download ([Provisioning](../operations/provisioning.md)).
+- **Synthetic data:** a standalone script generates sample rows resembling the example dataset.

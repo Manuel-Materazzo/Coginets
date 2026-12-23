@@ -1,0 +1,65 @@
+# Training and tuning
+
+## Trainers
+
+A trainer answers two questions: how good is this model with these parameters (validation), and what is the final model (full training).
+
+| Trainer | Validation | Use |
+|---|---|---|
+| Simple | One holdout: about 25%, stratified for classification or split by group; with a custom splitter, its first split | Quick experiments |
+| Accurate cross | K-fold cross-validation, 5 folds by default | Reliable scores; required by ensembles |
+| Cached accurate cross | Same, with folds prepared once from the data given at creation | Tuning, where many validations reuse the same data |
+
+## Splits
+
+**The split must mirror how the test set relates to the training set**: later in time, new groups (patients, stores), or both. A split that doesn't gives a score the test set won't reproduce. Shuffled folds over overlapping time windows put near-copies of validation rows into training: the score is optimistic and early stopping picks far too many rounds.
+
+Default fold choice:
+
+| Objective | Without grouping columns | With grouping columns |
+|---|---|---|
+| Regression | Shuffled K-fold | Group K-fold |
+| Classification | Stratified K-fold | Stratified group K-fold |
+
+Grouping keeps rows that share the same values from appearing on both sides of a split. The grouping columns are still model features: the folds show how the model does on unseen groups, but the final model can still learn from the group values. If the test set has only new groups, leave those columns out in the pipeline.
+
+Every trainer takes a **seed** (0 by default) for the shuffled splits and the holdout. Another seed gives fresh folds, to check a result or to average over several runs. Group K-fold (grouped regression) doesn't shuffle, so the seed doesn't change its folds (the simple trainer's grouped holdout does follow it). With the pinned scikit-learn version, shuffling stratified group K-fold weakens its stratification (folds can have quite different class shares) and doesn't reorder groups with identical class counts; groups are still never split.
+
+Every trainer also takes a **custom splitter** (any scikit-learn splitter, for example a time-series split), which replaces the default choice in validation and tuning; the seed and the fold count are then ignored. It receives the groups of the grouping columns, and only a group-aware splitter honors them. A shuffling splitter needs its own fixed seed, or every validation uses different folds. A splitter that never validates some rows (a time-series split) gives out-of-fold predictions for the others only, which ensembles don't accept. The simple trainer uses the first split, which in a time-series split is the one with the least training data.
+
+For time series without a suitable splitter, a helper cuts each series into contiguous blocks of rows, to use as a grouping column. It keeps neighbouring rows together, but it doesn't validate on the future, and the block column must be left out of the features.
+
+## Results
+
+The pipeline is fitted on the training rows of each fold only, and receives their target, so supervised encodings stay out of the validation rows. When training with early stopping or a fixed round count, the wrapper is first told the trainer's metric, so that it can watch it while stopping.
+
+Cross-validation returns the mean score, the mean best round count (rounded down) and, on request, the out-of-fold predictions. The final model is then refitted on all rows for that many rounds.
+
+```mermaid
+flowchart TD
+    A[Parameters] --> B{Round count given?}
+    B -- no --> C[Each fold: stop early on validation]
+    B -- yes --> D[Each fold: train exactly that many]
+    C --> E[Mean score and mean best round count]
+    D --> E
+    E --> F[Refit on all rows]
+```
+
+## Hyperparameter optimizers
+
+All take a trainer as the judge, search in the direction of its metric, restart from the model's baseline on every run, and apply a chosen **final learning rate** to the returned parameters only (the search itself runs at the baseline rate).
+
+| Optimizer | Strategy | Evaluation |
+|---|---|---|
+| Custom grid (recommended grid) | Step by step: search one group of parameters, fix the winners, move on | The trainer's own validation, early stopped for every combination |
+| Default grid | Same steps, using scikit-learn's grid search | The trainer's folds, with a round count re-estimated before every step and fixed within it |
+| Optuna | Bayesian search, 100 trials | The trainer's own validation |
+| Hyperopt | Bayesian search, 100 trials | The trainer's own validation |
+
+Each combination of the custom grid gets its own round count, so steps that change model capacity (such as tree depth) are compared fairly. Scikit-learn's grid search cannot stop early per combination: the default grid stays biased, within a step, towards the values that suit the step's round count.
+
+Tuning picks parameters on the same folds that then score them, so **a score obtained after tuning on those folds is optimistic**. Re-score the chosen parameters on fresh folds (another seed) or on data kept aside.
+
+Searches are seeded and reproducible. The Optuna optimizer can optionally run trials in parallel processes; results are then no longer reproducible, and this does not work on Windows without a Dask cluster.
+
+The default training script uses the default grid with a cached cross-validation trainer and a final learning rate of 0.03.

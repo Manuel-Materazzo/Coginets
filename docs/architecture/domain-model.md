@@ -1,0 +1,84 @@
+# Domain model
+
+## Conceptual diagram
+
+```mermaid
+erDiagram
+    DATASET ||--|| SCHEMA : "describes inputs"
+    DATASET ||--o{ FOLD : "is split into"
+    PREPROCESSOR ||--|| DATASET : cleans
+    PIPELINE ||--o{ TRAINER : "used by"
+    MODEL-WRAPPER ||--|| TRAINER : "trained by"
+    TRAINER ||--o{ FOLD : evaluates
+    OPTIMIZER }o--|| TRAINER : "judged by"
+    OPTIMIZER ||--|| PARAMETER-SET : produces
+    ENSEMBLE ||--|{ MEMBER : has
+    MEMBER ||--|| TRAINER : "wraps"
+    MEMBER |o--o| OPTIMIZER : "may use"
+    ARTIFACT-SET ||--|| SCHEMA : contains
+    ARTIFACT-SET ||--|| PREPROCESSOR : contains
+    ARTIFACT-SET ||--|| PIPELINE : contains
+    ARTIFACT-SET ||--|| MODEL : "contains one wrapper or ensemble"
+    ARTIFACT-SET ||--o| MANIFEST : "verified by"
+```
+
+## Entities
+
+| Entity | Meaning |
+|---|---|
+| Dataset | Feature table plus one target column. Rows without a target are discarded. |
+| Schema | Name and type of every raw input column. It is the API's input contract. |
+| Preprocessor | Project-specific cleaning applied before the pipeline, both in training and inference. |
+| Pipeline | Fitted transformations (imputation, encoding and so on). |
+| Model wrapper | A model of one library, for one objective. |
+| Objective | Regression or classification. Fixed by the wrapper. |
+| Metric | The score a trainer reports and optimizers chase. |
+| Trainer | A validation strategy bound to a pipeline, a wrapper and a metric. |
+| Fold | One train/validation split. |
+| Splitter | What produces the folds: chosen by objective and grouping, or supplied by the user. |
+| Out-of-fold prediction | The prediction for a row made by the model that did not train on it. |
+| Parameter set | Hyperparameters produced by an optimizer. |
+| Ensemble | Several members plus a combiner (weights or a meta-model). |
+| Artifact set | The files one training run leaves for inference. |
+
+## Metrics
+
+| Metric | Objective | Better | Scored on |
+|---|---|---|---|
+| MAE (default for regression) | Regression | Lower | Values |
+| MSE | Regression | Lower | Values |
+| RMSE | Regression | Lower | Values |
+| AUC (default for classification) | Classification | Higher | Probabilities |
+| Accuracy | Classification | Higher | Labels |
+| QWK (quadratic weighted kappa) | Classification | Higher | Labels |
+
+A trainer refuses a metric that does not match its objective.
+
+## States
+
+```mermaid
+stateDiagram-v2
+    [*] --> Configured
+    Configured --> Tuned : optimizer (optional)
+    Configured --> Validated : cross-validation or holdout
+    Tuned --> Validated
+    Validated --> FullyTrained : refit on all rows
+    FullyTrained --> Saved : artifacts and manifest
+    Saved --> Serving : API start, verification passes
+    Saved --> Refused : API start, verification fails
+```
+
+After cross-validation alone, the model and pipeline in memory belong to the last fold. Only the refit produces the model meant to be saved.
+
+## Cascade and invalidation rules
+
+| Change | Effect |
+|---|---|
+| Data differs from what a caching trainer was built with (including in-place edits) | It refuses to validate; build a new trainer. |
+| An ensemble is validated with different data | Members are re-validated; with the same data, results are reused. |
+| An ensemble is trained again | Previous member models are replaced. |
+| Any artifact file changes after the manifest was written | The API refuses to start. |
+| Library versions differ from the manifest | Warning only. |
+| Pipeline or preprocessor code changes | Old artifacts may no longer load: retrain. |
+
+Artifacts are written one file at a time into one folder, and a new run overwrites the previous one. There is no versioning or rollback.

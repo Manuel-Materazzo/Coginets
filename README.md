@@ -18,6 +18,8 @@
 </a>
 </div>
 
+📚 **Documentation:** [docs/README.md](docs/README.md)
+
 ## ☄️ Features
 
 |     |                  Feature                   | Description                                                                                                                                                                                 |
@@ -107,17 +109,9 @@ installed from the CPU-only index; for GPU training on Linux, change the index i
 
 ## 🌐 Inference API
 
-`POST /predict` takes a list of rows. Every field may be `null` or left out, and the pipeline imputes it; unknown
-fields are rejected with a 422. `GET /health` returns the status and a summary of the artifact manifest.
-
-| Variable                | Default    | Description                                          |
-|:------------------------|:-----------|:-----------------------------------------------------|
-| `COGINETS_TARGET_DIR`   | `./target` | Directory the artifacts are saved to and loaded from |
-| `COGINETS_CORS_ORIGINS` | `*`        | Comma-separated list of allowed origins              |
-| `COGINETS_MAX_BATCH`    | `1000`     | Maximum number of rows per `/predict` request        |
-
-uvicorn also reads `WEB_CONCURRENCY` (number of workers, default 1) and `FORWARDED_ALLOW_IPS` (proxies whose
-`X-Forwarded-*` headers are trusted).
+`POST /predict` takes a list of rows and `GET /health` returns the status and the artifact manifest. See the
+[inference API](docs/architecture/inference-and-security.md) for the input contract and errors, and
+[configuration](docs/operations/configuration.md) for environment variables and ports.
 
 > [!WARNING]
 > The API has **no authentication** and no rate limiting, and apart from the row cap it doesn't limit the size of the
@@ -130,13 +124,8 @@ doesn't match it. If you save artifacts yourself, for example in a notebook, cal
 
 ## 🔄 Syncing with the base repository
 
-The `Pull and Merge from Coginets` workflow merges the base repository into a new `sync/coginets-<run id>` branch and
-opens a pull request. Conflicts take the Coginets version, **except** for `src/main.py`, `src/main_ensemble.py`,
-`src/pipelines/housing_prices_competition_dt_pipeline.py`, `resources/`, `.github/` and `README.md`, which are never
-changed: apply upstream changes there by hand. Everything else, including the pipeline and preprocessor base classes,
-is merged, so add your own pipelines to `PROTECTED_PATHS` in the workflow if Coginets has a file with the same name.
-It needs the secrets `ACTIONS_PAT`, `GIT_USER_NAME` and `GIT_USER_EMAIL`. Merge the pull request with a merge commit,
-so that the next sync starts from it. Older sync pull requests can be closed once a newer one exists.
+The manually run `Pull and Merge from Coginets` workflow merges the base repository into your fork through a pull
+request. Some project files are never changed: see [fork sync](docs/operations/ci-cd.md#fork-sync) before merging.
 
 ## 📄 License
 
