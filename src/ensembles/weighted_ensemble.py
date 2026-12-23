@@ -87,7 +87,8 @@ class WeightedEnsemble(Ensemble):
             study = optuna_distributed.from_study(study)
         # define an objective and start the study
         objective_partial = partial(self._objective, real_values=real_values, predictions_array=predictions_array)
-        study.optimize(objective_partial, n_trials=self.trials, n_jobs=1)
+        study.optimize(objective_partial, n_trials=self.trials,
+                       n_jobs=-1 if self.distributed else 1)
         # get weights
         return [study.best_params[f"weight{n}"] for n in range(len(predictions_array))]
 

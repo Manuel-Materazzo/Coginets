@@ -224,6 +224,21 @@ class TestEnsembleBehaviour(unittest.TestCase):
         self.assertIsNot(ensemble.leaderboard, leaderboard)
         self.assertEqual(len(ensemble.oof_predictions), 90)
 
+    def test_weight_trials_run_in_parallel_only_when_distributed(self):
+        X, y = make_data()
+        for distributed, n_jobs in ((False, 1), (True, -1)):
+            ensemble, _ = make_ensemble(WeightedEnsemble, X)
+            ensemble.distributed = distributed
+            study = mock.MagicMock()
+            study.best_params = {'weight0': 0.5, 'weight1': 0.5}
+
+            with mock.patch('optuna.create_study', return_value=study), \
+                    mock.patch('optuna_distributed.from_study', return_value=study) as from_study:
+                ensemble.validate_models_and_show_leaderboard(X, y)
+
+            self.assertEqual(from_study.called, distributed)
+            self.assertEqual(study.optimize.call_args.kwargs['n_jobs'], n_jobs)
+
     def test_members_must_share_the_pipeline(self):
         X, _ = make_data()
         first, _ = make_ensemble(WeightedEnsemble, X)
