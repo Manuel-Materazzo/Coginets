@@ -11,10 +11,9 @@ State as of 2026-12-23. Nothing here is implemented. The repository holds no com
 | Ensemble members tuned by an optimizer are tuned on the same folds that produce their out-of-fold predictions; there is no nested cross-validation. | The cross-fitted ensemble score is optimistic for tuned members. |
 | Ensembles need every row validated exactly once (or once per repeat). | A time-series split, which never validates the earliest rows, cannot be used in an ensemble. |
 | With the pinned scikit-learn version, shuffled stratified group K-fold weakens stratification. | Grouped classification folds can have quite different class shares. |
-| No log-scale metric (such as RMSLE) among the trainer metrics. | A target transform trains on the log scale, but trainers and optimizers can only score on the original scale, so a log-scale competition metric can't be reported directly. |
 | The default grid optimizer keeps the round count fixed within a step, and the default training script uses it. | Its capacity steps (such as tree depth) stay biased; the custom grid stops early for every combination. |
 | Early-stopping patience is a fixed round count (100 by default), whatever the learning rate. | At very low learning rates even 100 rounds may cover little progress; the round cap does scale with the rate. |
-| Classification decisions are implicit: labels come from a 0.5 threshold, the positive class is the second sorted label, labels are not encoded (XGBoost needs 0 to K-1), and QWK is computed on argmax classes. | Imbalanced or ordinal targets get choices nobody made; non-numeric labels fail with XGBoost. |
+| Classification decisions are implicit unless thresholds are fitted: by default labels come from a 0.5 threshold, the positive class is the second sorted label, and QWK is computed on argmax classes; labels are not encoded (XGBoost needs 0 to K-1). | Imbalanced or ordinal targets get choices nobody made unless [decision thresholds](../architecture/training-and-tuning.md#decision-thresholds) are fitted; non-numeric labels fail with XGBoost. |
 | The logger prints box-drawing characters. | On Windows with redirected output (cp1252) a warning raises `UnicodeEncodeError` unless `PYTHONIOENCODING=utf-8` is set. |
 | The API has no authentication, rate limit or request body size limit. | It must sit behind a proxy if exposed. |
 | The root README advertises a SonarQube quality gate and a hosted live preview. | Neither is configured in this repository, so their state could not be verified. |
@@ -29,7 +28,6 @@ State as of 2026-12-23. Nothing here is implemented. The repository holds no com
 | Multiclass ensembles | Needed for multiclass and ordinal (QWK) competitions. |
 | Tuning returns a result object (parameters, rounds, score, history) | Clearer than a bare parameter set; changes the optimizer contract. |
 | Plot helpers return figures instead of showing them | Better for notebooks and tests. |
-| Scale the final round count up when refitting on all data | A common heuristic; currently the plain fold average is used. |
 
 ## Adding to this page
 
