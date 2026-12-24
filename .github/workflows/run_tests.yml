@@ -26,7 +26,7 @@ jobs:
         run: pip install -r ./src/requirements-dev.txt
 
       - name: Run tests
-        run: pytest --cov --cov-branch --cov-report=xml --junitxml=junit.xml -o junit_family=legacy --durations=20 --timeout=60
+        run: pytest -n 2 --dist worksteal --run-slow --cov --cov-branch --cov-report=xml --junitxml=junit.xml -o junit_family=legacy --durations=20 --timeout=60
 
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}

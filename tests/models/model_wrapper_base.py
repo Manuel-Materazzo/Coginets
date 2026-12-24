@@ -181,7 +181,7 @@ class ModelWrapperBase(unittest.TestCase):
     @contract_test
     def test_early_stopping_watches_the_trainer_metric(self):
         for metric, n_classes, expected in self.eval_metric_cases:
-            with self.subTest(metric=metric, n_classes=n_classes):
+            with self.subTest(metric=metric.value, n_classes=n_classes):
                 X, y = self._synthetic_data(n_classes=n_classes)
                 data = train_test_split(X, y, random_state=0)
                 starter = self.model.get_starter_params()
