@@ -6,6 +6,7 @@ import src.models as models
 
 from src.enums.accuracy_metric import AccuracyMetric
 from tests.data_load import load_classification_data, load_regression_data
+from tests.dynamic_modules import quick_model
 import matplotlib.pyplot as plt
 
 
@@ -71,7 +72,7 @@ def add_classification_tests(model_name, model):
     TrainerBase.add_test_method(
         validation_test_name,
         TrainerBase._validate,
-        model_type=model(early_stopping_rounds=1),
+        model_type=quick_model(model),
         metric=AccuracyMetric.AUC,
         X=classification_X,
         y=classification_y
@@ -80,7 +81,7 @@ def add_classification_tests(model_name, model):
     TrainerBase.add_test_method(
         training_test_name,
         TrainerBase._train,
-        model_type=model(early_stopping_rounds=1),
+        model_type=quick_model(model),
         metric=AccuracyMetric.AUC,
         X=classification_X,
         y=classification_y
@@ -94,7 +95,7 @@ def add_regression_tests(model_name, model):
     TrainerBase.add_test_method(
         validation_test_name,
         TrainerBase._validate,
-        model_type=model(early_stopping_rounds=1),
+        model_type=quick_model(model),
         metric=AccuracyMetric.RMSE,
         X=regression_X,
         y=regression_y
@@ -102,7 +103,7 @@ def add_regression_tests(model_name, model):
     TrainerBase.add_test_method(
         training_test_name,
         TrainerBase._train,
-        model_type=model(early_stopping_rounds=1),
+        model_type=quick_model(model),
         metric=AccuracyMetric.RMSE,
         X=regression_X,
         y=regression_y

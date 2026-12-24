@@ -8,7 +8,7 @@ from src.enums.optimization_direction import OptimizationDirection
 from src.trainers.simple_trainer import SimpleTrainer
 from tests.data_load import load_classification_data, load_regression_data
 
-from tests.dynamic_modules import get_local_classes, is_x_in_signature, lobotomize_grid_space
+from tests.dynamic_modules import get_local_classes, is_x_in_signature, lobotomize_grid_space, quick_model
 
 
 class HpOptimizerBase(unittest.TestCase):
@@ -68,7 +68,7 @@ for model_module in models_modules:
         test_name = f'test_tune_{model_name.lower()}_simpletrainer'
 
         # instantiate model object and reduce grid space to avoid wasting time
-        model_instance = model_obj(early_stopping_rounds=1)
+        model_instance = quick_model(model_obj)
         lobotomize_grid_space(model_instance)
 
         # of course, classifiers and regressors have different test cases

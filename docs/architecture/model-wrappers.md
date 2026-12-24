@@ -4,7 +4,7 @@ A wrapper hides the differences between model libraries so that trainers, optimi
 
 ## Supported families
 
-Each has a regression and a classification variant.
+Each has a regression and a classification variant. The scikit-learn models other than histogram gradient boosting are weaker alone than boosting on most tables; they are there to bring different errors to an ensemble.
 
 | Family | Early stopping judged on | Default patience | Notes |
 |---|---|---|---|
@@ -13,6 +13,10 @@ Each has a regression and a classification variant.
 | CatBoost | The trainer's validation split | 100 rounds | |
 | Histogram gradient boosting (scikit-learn) | The trainer's validation split | 100 rounds | The validation rows only choose the round count; the model is then fitted on the training rows alone, for that many rounds. Without validation rows it falls back to an internal holdout. Importance is computed by permutation, only when asked. |
 | TabNet (neural network, PyTorch) | The trainer's validation split | 20 epochs | Learning rate is nested inside its optimizer settings. The regressor standardizes the target with statistics of the training rows and reports predictions and loss history in the original scale. |
+| Random forest and extra trees (scikit-learn) | The trainer's validation split | 100 trees | A round is a tree. Trees grow in stages of 25 (up to `max_rounds`, by default 1000), so the round count is a multiple of 25; the model keeps the trees of the best stage. Importance is the trees' impurity importance. |
+| Multi-layer perceptron (scikit-learn) | The trainer's validation split | 20 epochs | Inputs are standardized inside the model. A round is an epoch, up to `max_rounds`, by default 500; the model kept is the one of the best epoch. The learning rate is the initial one. The Bayesian space sets the width and number of hidden layers, the grid the layer sizes directly. Importance is computed by permutation, only when asked. |
+| Ridge and logistic regression (scikit-learn) | Nothing to stop | None | Inputs are standardized inside the model. Trained in one go: the round count is 1 after early stopping, and the learning rate is ignored. Importance is the mean absolute coefficient. |
+| Nearest neighbours (scikit-learn) | Nothing to stop | None | Inputs are standardized inside the model. Trained in one go, like the linear models. No seed. More neighbours than training rows become as many as the rows. Importance is computed by permutation, only when asked. |
 
 ## Contract
 
@@ -22,7 +26,7 @@ Each has a regression and a classification variant.
 | Starting parameters | A sensible baseline; optimizers begin there. |
 | Search spaces | A stepwise grid and a probabilistic space. |
 | Set early stopping metric | Returns a new parameter set that makes early stopping watch a given metric (`with_eval_metric`). The training loss is unchanged. |
-| Train with early stopping | Stops when the watched validation metric stops improving. The round cap is the wrapper's `max_rounds` when given, otherwise max(2000, 200 / learning rate) rounds, using the library's default rate when the parameters set none (XGBoost 0.3, LightGBM and HGB 0.1, CatBoost 0.03): 6667 rounds at the usual final rate of 0.03. TabNet is capped at `max_rounds` or 2000 epochs. |
+| Train with early stopping | Stops when the watched validation metric stops improving. The round cap is the wrapper's `max_rounds` when given, otherwise max(2000, 200 / learning rate) rounds, using the library's default rate when the parameters set none (XGBoost 0.3, LightGBM and HGB 0.1, CatBoost 0.03): 6667 rounds at the usual final rate of 0.03. TabNet is capped at `max_rounds` or 2000 epochs, forests at `max_rounds` or 1000 trees, the perceptron at `max_rounds` or 500 epochs. |
 | Train for N rounds | Trains on everything given, with no holdout. |
 | Best round count | Always a count of rounds to train (at least one); after a fixed-length training it is exactly N. |
 | Set learning rate | Returns a new parameter set, placed where the library expects it. |

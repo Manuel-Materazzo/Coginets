@@ -1,6 +1,6 @@
 # Coginets documentation
 
-Coginets is a Python framework for tabular machine learning with boosting models (and TabNet): it turns a CSV dataset into a trained, tuned and optionally ensembled regression or binary-classification model, saves it as a set of artifacts, and serves predictions through an HTTP API that ships as a Docker image. You use it by forking the repository and replacing the example house-price pipeline with your own.
+Coginets is a Python framework for tabular machine learning with boosting models (plus TabNet, linear, nearest-neighbour, forest and neural-network models for ensembles): it turns a CSV dataset into a trained, tuned and optionally ensembled regression or binary-classification model, saves it as a set of artifacts, and serves predictions through an HTTP API that ships as a Docker image. You use it by forking the repository and replacing the example house-price pipeline with your own.
 
 ## Reading path
 

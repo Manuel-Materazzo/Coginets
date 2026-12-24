@@ -8,6 +8,22 @@ def get_local_classes(module):
     return local_classes
 
 
+def quick_model(model_class):
+    """
+    A wrapper for the generated tests, kept cheap: patience of one round, few permutation repeats and, for the
+    wrappers that grow by stages (forests, perceptrons), a small round cap.
+    """
+    from src.models.sklearn_base import IterativeSklearnBaseWrapper
+
+    parameters = inspect.signature(model_class.__init__).parameters
+    kwargs = {'early_stopping_rounds': 1}
+    if 'permutation_importance_repeats' in parameters:
+        kwargs['permutation_importance_repeats'] = 2
+    if issubclass(model_class, IterativeSklearnBaseWrapper):
+        kwargs['max_rounds'] = 50
+    return model_class(**kwargs)
+
+
 def is_x_in_signature(class_to_inspect):
     sig = inspect.signature(class_to_inspect.__init__)
     return 'X' in sig.parameters

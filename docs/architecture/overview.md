@@ -8,7 +8,7 @@ Coginets has two halves that share only a folder of saved artifacts: **training*
 |---|---|---|
 | Data loading and preprocessing | Read a CSV, standardize column names, clean rows before transformation | [Data processing](data-processing.md) |
 | Transformation pipeline | Fit on training data, apply identically at inference | [Data processing](data-processing.md) |
-| Model wrappers | One contract over five model libraries | [Model wrappers](model-wrappers.md) |
+| Model wrappers | One contract over the boosting libraries, TabNet and scikit-learn models | [Model wrappers](model-wrappers.md) |
 | Trainers | Validation strategy and final fit | [Training and tuning](training-and-tuning.md) |
 | Hyperparameter optimizers | Search for parameters using a trainer as the judge | [Training and tuning](training-and-tuning.md) |
 | Ensembles | Combine several trained members | [Ensembles](ensembles.md) |

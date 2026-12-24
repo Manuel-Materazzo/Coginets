@@ -10,7 +10,7 @@ import src.models as models
 from src.pipelines.housing_prices_competition_dt_pipeline import HousingPricesCompetitionDTPipeline
 from src.trainers.cached_accurate_cross_trainer import CachedAccurateCrossTrainer
 from tests.data_load import load_regression_data
-from tests.dynamic_modules import get_local_classes
+from tests.dynamic_modules import get_local_classes, quick_model
 
 
 class EnsembleBase(unittest.TestCase):
@@ -41,7 +41,7 @@ class EnsembleBase(unittest.TestCase):
         pipeline = HousingPricesCompetitionDTPipeline(X)
         members = []
         for model_class in model_classes:
-            model = model_class(early_stopping_rounds=1)
+            model = quick_model(model_class)
             members.append({
                 'trainer': CachedAccurateCrossTrainer(pipeline, model, X, y, n_splits=2),
                 'params': model.get_starter_params(),
