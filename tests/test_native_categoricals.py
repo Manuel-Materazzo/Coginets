@@ -6,7 +6,11 @@ from pandas import DataFrame
 
 from src.models.catboost_regressor import CatBoostRegressorWrapper
 from src.models.hgb_regressor import HGBRegressorWrapper
+from src.models.knn_regressor import KNNRegressorWrapper
 from src.models.lgbm_regressor import LGBMRegressorWrapper
+from src.models.linear_regressor import LinearRegressorWrapper
+from src.models.mlp_regressor import MLPRegressorWrapper
+from src.models.random_forest_regressor import RandomForestRegressorWrapper
 from src.models.tabnet_regressor import TabNetRegressorWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
 from src.pipelines.generic_dt_pipeline import GenericDTPipeline
@@ -84,6 +88,23 @@ class TestNativeCategoricals(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, 'color'):
             TabNetRegressorWrapper(early_stopping_rounds=1).fit(processed, y, iterations=1)
+
+    def test_numeric_only_sklearn_wrappers_reject_category_columns(self):
+        X, y = colored_data()
+        processed = GenericDTPipeline(X, categorical='native').fit_transform(X, y)
+        # integer categories would otherwise pass silently as numbers
+        color = next(column for column in processed.columns if 'color' in column)
+        integers = processed.assign(**{color: pd.Categorical(processed[color].cat.codes)})
+        half = len(processed) // 2
+        for wrapper in (LinearRegressorWrapper, KNNRegressorWrapper, RandomForestRegressorWrapper,
+                        MLPRegressorWrapper):
+            for data in (processed, integers):
+                model = wrapper(early_stopping_rounds=1, max_rounds=5)
+                with self.subTest(wrapper=wrapper.__name__, categories=str(data[color].dtype.categories.dtype)):
+                    with self.assertRaisesRegex(ValueError, 'color'):
+                        model.fit(data, y, iterations=1)
+                    with self.assertRaisesRegex(ValueError, 'color'):
+                        model.train_until_optimal(data[:half], data[half:], y[:half], y[half:])
 
     def test_onehot_pipeline_columns(self):
         X, y = colored_data()

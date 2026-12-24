@@ -16,7 +16,7 @@ Each has a regression and a classification variant. The scikit-learn models othe
 | Random forest and extra trees (scikit-learn) | The trainer's validation split | 100 trees | A round is a tree. Trees grow in stages of 25 (up to `max_rounds`, by default 1000), so the round count is a multiple of 25; the model keeps the trees of the best stage. Importance is the trees' impurity importance. |
 | Multi-layer perceptron (scikit-learn) | The trainer's validation split | 20 epochs | Inputs are standardized inside the model. A round is an epoch, up to `max_rounds`, by default 500; the model kept is the one of the best epoch. The learning rate is the initial one. The Bayesian space sets the width and number of hidden layers, the grid the layer sizes directly. Importance is computed by permutation, only when asked. |
 | Ridge and logistic regression (scikit-learn) | Nothing to stop | None | Inputs are standardized inside the model. Trained in one go: the round count is 1 after early stopping, and the learning rate is ignored. Importance is the mean absolute coefficient. |
-| Nearest neighbours (scikit-learn) | Nothing to stop | None | Inputs are standardized inside the model. Trained in one go, like the linear models. No seed. More neighbours than training rows become as many as the rows. Importance is computed by permutation, only when asked. |
+| Nearest neighbours (scikit-learn) | Nothing to stop | None | Inputs are standardized inside the model. Trained in one go, like the linear models. No seed. More neighbours than training rows become as many as the rows. The fitted model keeps its training rows, and so do saved models holding it. Importance is computed by permutation, only when asked. |
 
 ## Contract
 
@@ -34,7 +34,7 @@ Each has a regression and a classification variant. The scikit-learn models othe
 | Predict probability | Classification only: the positive-class probability for two classes, a full matrix for more. |
 | Loss history | Only after a training that had a validation set. |
 | Feature importance | Share of the total over all features, showing the 50 largest. |
-| Category columns | Pandas category columns from the pipeline are split on natively by XGBoost, LightGBM, CatBoost (given their names at fit, values as text) and histogram gradient boosting; TabNet refuses them with an error naming them. Scikit-learn searches (the default grid) can't pass them to CatBoost. |
+| Category columns | Pandas category columns from the pipeline are split on natively by XGBoost, LightGBM, CatBoost (given their names at fit, values as text) and histogram gradient boosting; TabNet refuses them with an error naming them. Scikit-learn searches (the default grid) can't pass them to CatBoost. The other scikit-learn wrappers refuse them too, integer categories included. |
 
 ## Early stopping metric
 

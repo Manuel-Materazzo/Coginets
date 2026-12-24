@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 from hyperopt import hp
-from pandas import DataFrame
+from pandas import CategoricalDtype, DataFrame
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import log_loss, mean_squared_error
@@ -118,6 +118,7 @@ class SklearnBaseWrapper(ModelWrapper):
         return add_eval_metric(params, metric)
 
     def fit(self, X, y, iterations, params=None):
+        self._check_numeric(X)
         self.model = self.get_base_model(iterations, params)
         with warnings.catch_warnings():
             # a fixed number of rounds is asked for, not convergence
@@ -128,6 +129,7 @@ class SklearnBaseWrapper(ModelWrapper):
         self._store_importance_data(X, y)
 
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
+        self._check_numeric(train_X, validation_X)
         self._fitted_iterations = None
         _, metric = split_eval_metric(params)
         self.model = self.get_base_model(1, params)
@@ -140,6 +142,18 @@ class SklearnBaseWrapper(ModelWrapper):
         else:
             self._loss_history = None
             self._store_importance_data(train_X, train_y)
+
+    def _check_numeric(self, *frames: Any) -> None:
+        """
+        :raises ValueError: for category columns, which these models can't split on (integer categories would pass as
+            plain numbers): encode them in the pipeline.
+        """
+        for X in frames:
+            if isinstance(X, DataFrame):
+                categories = [str(column) for column in X.columns if isinstance(X[column].dtype, CategoricalDtype)]
+                if categories:
+                    raise ValueError(f"{type(self).__name__} can't take category columns, encode them as numbers in "
+                                     f"the pipeline: {', '.join(categories)}")
 
     def _is_classifier(self) -> bool:
         return self.get_objective() == Objective.CLASSIFICATION
@@ -176,11 +190,13 @@ class SklearnBaseWrapper(ModelWrapper):
         return self.model.steps[-1][1] if isinstance(self.model, Pipeline) else self.model
 
     def predict(self, X: Any) -> np.ndarray:
+        self._check_numeric(X)
         return np.asarray(self.model.predict(X))
 
     def predict_proba(self, X: Any) -> np.ndarray:
         if not self._is_classifier():
             raise NotImplementedError("predict_proba is not supported on regression models")
+        self._check_numeric(X)
         return self._positive_class_proba(self.model.predict_proba(X))
 
     def get_best_iteration(self) -> int:
@@ -247,6 +263,7 @@ class IterativeSklearnBaseWrapper(SklearnBaseWrapper):
     def train_until_optimal(self, train_X, validation_X, train_y, validation_y, params=None):
         if validation_X is None or validation_y is None:
             raise ValueError(f"{type(self).__name__} needs validation rows to pick its number of rounds")
+        self._check_numeric(train_X, validation_X)
         self._fitted_iterations = None
         params, metric = split_eval_metric(params)
         higher_is_better = self._higher_is_better(metric)
