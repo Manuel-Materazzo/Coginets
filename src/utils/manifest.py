@@ -57,7 +57,7 @@ def save_manifest() -> None:
                       if name in REQUIRED_ARTIFACT_FILES or (target_dir / name).is_file()},
     }
 
-    with open(target_dir / MANIFEST_FILE, 'w') as file:
+    with open(target_dir / MANIFEST_FILE, 'w', encoding='utf-8', newline='\n') as file:
         json.dump(manifest, file, indent=4)
 
 
@@ -74,7 +74,7 @@ def verify_manifest(target_dir: Path) -> dict | None:
         _logger.warning(f"No {MANIFEST_FILE} in {target_dir}, loading the artifacts without verifying them")
         return None
 
-    with open(path, 'r') as file:
+    with open(path, 'r', encoding='utf-8') as file:
         manifest = json.load(file)
 
     listed = set(REQUIRED_ARTIFACT_FILES) | set(manifest['artifacts'])

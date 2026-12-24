@@ -40,6 +40,7 @@ class TestPipelinesUtils(unittest.TestCase):
         save_data_model(self.X)
         file_path = get_target_dir() / 'data-model.json'
         self.assertTrue(file_path.exists())
+        self.assertNotIn(b'\r', file_path.read_bytes())
 
     def test_pipeline_load(self):
         HousingPricesCompetitionDTPipeline(self.X).save_pipeline()

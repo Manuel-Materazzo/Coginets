@@ -93,7 +93,7 @@ def create_app(target_dir: Path | str | None = None) -> FastAPI:
             raise ArtifactMismatchError(f"pipeline.pkl in {target_dir} is not listed in its manifest, so it can't be "
                                         f"verified: call save_manifest() after saving it")
         pipeline = _load_pickle(target_dir / 'pipeline.pkl')
-    with open(target_dir / 'data-model.json', 'r') as file:
+    with open(target_dir / 'data-model.json', 'r', encoding='utf-8') as file:
         config = json.load(file)
 
     input_data = create_pydantic_data_model(config)

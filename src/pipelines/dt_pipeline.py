@@ -30,7 +30,7 @@ def save_data_model(X: DataFrame):
     target_dir.mkdir(parents=True, exist_ok=True)
 
     # Save config dictionary as JSON file
-    with open(target_dir / 'data-model.json', 'w+') as f:
+    with open(target_dir / 'data-model.json', 'w', encoding='utf-8', newline='\n') as f:
         json.dump(config, f, indent=4)
 
 
