@@ -23,6 +23,8 @@ flowchart LR
 
 An explicit helper that the user calls; nothing runs it automatically. It logs and returns the columns found on one side only, differing types, categories that only the test set has, and columns that are constant on one side only. On request it also runs adversarial validation: a quick classifier is cross-validated at telling training rows from test rows, and its score (0.5 means indistinguishable) is reported with the features that separate the two. It is off by default because it trains models. Row ids should be dropped first, since they separate the sets by themselves.
 
+For more than a yes or no, a separate adversarial validation labels training rows 0 and test rows 1 and cross-validates a classifier (LightGBM on the generic pipeline by default, or a given pipeline and model) with the usual trainer. It returns the AUC, the feature importances averaged over the fold models, and each training row's out-of-fold probability of looking like a test row. The most test-like training rows can serve as a validation split that resembles the test set. Rows of the two sets that share an index label stay distinct.
+
 ## Input schema
 
 Recorded from the raw columns, **before** preprocessing, because API clients send raw data. Each column is integer, float, string, boolean or datetime. Columns holding booleans or numbers in a generic or categorical type are typed by their content.
