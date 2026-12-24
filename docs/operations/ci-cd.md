@@ -4,7 +4,7 @@ GitHub Actions, in `.github/workflows/`.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `run_tests.yml` | Push, pull request, manual | Python 3.10.19, installs the dev set, runs all tests with coverage and a 60-second limit per test, uploads results to Codecov |
+| `run_tests.yml` | Push, pull request, manual | Python 3.10, installs the dev set, runs all tests with coverage and a 60-second limit per test, uploads results to Codecov |
 | `push_docker_image.yml` | Published release, manual (optional version tag) | Builds the default image and pushes it to GHCR as `latest`, plus the release tag or given version |
 | `pull_and_merge.yml` | Manual only | Syncs a fork with the base repository |
 
