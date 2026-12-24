@@ -1,1 +1,2 @@
 *.ipynb -linguist-detectable
+tests/fixtures/** -text
