@@ -101,7 +101,8 @@ class FoldAveragedModel(ModelInferenceWrapper):
 
 class EnsembleModel(ModelInferenceWrapper):
     """
-    The members' final models and a fitted combiner, for inference only: it holds no trainers and no training rows.
+    The members' final models and a fitted combiner, for inference only: it holds no trainers and no training rows
+    (nearest-neighbour members excepted: they keep their fold's rows).
     Members may have pipelines of their own. Fold pipelines that pickle to the same bytes (fitted on the same rows the
     same way) transform each request once.
     """

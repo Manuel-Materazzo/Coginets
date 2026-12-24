@@ -31,7 +31,7 @@ flowchart TD
     V -- yes --> Load[Load]
 ```
 
-The required files are the input schema, the preprocessor and the model. The pipeline file is checked when the manifest lists it.
+The required files are the input schema, the preprocessor and the model. The pipeline file is checked when the manifest lists it; when a manifest is present, a model that needs the pipeline file is refused unless the manifest lists it.
 
 The manifest detects accidental mixing or modification. It is not signed, so it does not prove who produced the files.
 
@@ -39,4 +39,4 @@ The manifest detects accidental mixing or modification. It is not signed, so it 
 
 Artifacts are Python pickles. They depend on the library versions and on the project's module layout at the time of saving, and loading one can execute code ([security](inference-and-security.md#security)). Retrain after upgrading.
 
-Saved models carry no training rows, but their fitted pipelines hold statistics of them (category lists, imputed values) and the models are fitted to them.
+Saved models carry no training rows, but their fitted pipelines hold statistics of them (category lists, imputed values) and the models are fitted to them. The exception is nearest neighbours: a kNN model, alone or as an ensemble member, keeps every fold's training rows (standardized, which its saved scaler undoes) and their targets, so don't publish an artifact holding one if the data is private.

@@ -1,0 +1,20 @@
+{
+    "created_at": "2026-12-24T09:02:42+00:00",
+    "versions": {
+        "python": "3.10.19",
+        "pandas": "2.2.3",
+        "numpy": "1.23.5",
+        "scikit-learn": "1.5.2",
+        "xgboost": "2.1.2",
+        "lightgbm": "4.5.0",
+        "catboost": "1.2.7",
+        "torch": "2.10.0",
+        "pytorch-tabnet": "4.1.0"
+    },
+    "artifacts": {
+        "model.pkl": "9a90429d1c53d25929a80b2aab06143003d88bab93dff8de6aeea3f7739bb6a8",
+        "preprocessor.pkl": "01025b3c57f6b4b4a2217d0b32b1ee46274eebbdc46014d6d8b8b82da7741a50",
+        "pipeline.pkl": "53598e5dff423a8a90d1dc115a91d7181741c3722fa5c60e60a994937c15ccc5",
+        "data-model.json": "d94669e2b56c5815cf75efc3cd77dba10b9cc413a9ef718a27fa60f3fc971c1e"
+    }
+}

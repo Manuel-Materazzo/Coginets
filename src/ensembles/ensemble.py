@@ -5,7 +5,7 @@ from typing import TypedDict
 import numpy as np
 from pandas import DataFrame, Index, Series
 
-from src.ensembles.combiners import Combiner, cross_fitted_score
+from src.ensembles.combiners import Combiner, StackingCombiner, WeightedCombiner, cross_fitted_score
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
 from src.enums.optimization_direction import OptimizationDirection, get_metric_direction
@@ -63,6 +63,47 @@ class Ensemble(ModelInferenceWrapper):
         self.score: float | None = None
         self._validation_folds: list[Index] = []
         self._data_fingerprint: tuple | None = None
+
+    def __setstate__(self, state: dict) -> None:
+        if 'combiner' not in state:
+            state = self._legacy_state(state)
+        self.__dict__.update(state)
+
+    @staticmethod
+    def _legacy_state(state: dict) -> dict:
+        """
+        Restores an ensemble pickled before ADR 0012: its trained members' models take transformed rows (the API
+        applies the pipeline saved beside it), and its combiner is the weights or the meta-learner it held.
+        """
+        state = dict(state)
+        if 'meta_learner' in state:
+            combiner = StackingCombiner(max_iter=state.pop('trials', None))
+            meta_learner = state.pop('meta_learner')
+            if meta_learner is not None:
+                combiner.meta_learner_ = meta_learner
+                combiner.columns_ = list(meta_learner.feature_names_in_)
+                combiner._objective_type = state['objective']
+        else:
+            combiner = WeightedCombiner(trials=state.pop('trials', 1000), distributed=state.pop('distributed', False))
+            weights = state.pop('weights', None)
+            if weights is not None:
+                combiner.weights_ = weights
+        state['combiner'] = combiner
+        state['takes_raw_rows'] = False
+        for name, default in (('model', None), ('score', None), ('_validation_folds', []),
+                              ('_data_fingerprint', None), ('models', [])):
+            state.setdefault(name, default)
+        return state
+
+    def _legacy_predictions(self, X: DataFrame) -> np.ndarray:
+        """
+        The combined predictions of an ensemble pickled before ADR 0012, for transformed rows.
+        """
+        if not self.models:
+            raise RuntimeError("No models trained, use train() first")
+        predict = 'predict_proba' if self.objective == Objective.CLASSIFICATION else 'predict'
+        return self.combiner.combine(DataFrame({self._member_column(i): getattr(model, predict)(X)
+                                                for i, model in enumerate(self.models)}))
 
     def get_direction(self) -> OptimizationDirection:
         """
@@ -206,8 +247,8 @@ class Ensemble(ModelInferenceWrapper):
         Builds the inference-only ensemble model, validating the members first if needed (or if the data changed).
         :param strategy: how each member's final model is built (see Trainer.final_model): 'folds' averages the fold
             models kept by the validation, without training again; 'refit' trains each member once on all rows.
-        :return: the ensemble model, also kept in self.model. It takes raw rows and holds no training rows, so it is
-            what to save.
+        :return: the ensemble model, also kept in self.model. It takes raw rows and holds no training rows
+            (nearest-neighbour members excepted), so it is what to save.
         """
         if self.leaderboard is None or data_fingerprint(X, y) != self._data_fingerprint:
             log.info("Evaluating and optimizing models...")
@@ -227,8 +268,10 @@ class Ensemble(ModelInferenceWrapper):
         """
         Predicts the target for raw rows, with the model built by train.
         :return: values for regression; for binary classification labels, or probabilities if the metric judges
-            probabilities (AUC, log loss).
+            probabilities (AUC, log loss). An ensemble pickled before ADR 0012 takes transformed rows instead.
         """
+        if not self.takes_raw_rows:
+            return self._to_metric_output(self._legacy_predictions(X))
         return self._trained_model().predict(X)
 
     def predict_proba(self, X: DataFrame) -> np.ndarray:
@@ -237,6 +280,8 @@ class Ensemble(ModelInferenceWrapper):
         """
         if self.objective != Objective.CLASSIFICATION:
             raise NotImplementedError("predict_proba is only available for classification")
+        if not self.takes_raw_rows:
+            return self._legacy_predictions(X)
         return self._trained_model().predict_proba(X)
 
     def _trained_model(self) -> EnsembleModel:

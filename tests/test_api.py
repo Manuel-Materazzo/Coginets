@@ -92,6 +92,23 @@ class TestRawRowApi(unittest.TestCase):
         self.assertEqual(set(manifest['artifacts']), set(REQUIRED_ARTIFACT_FILES))
 
 
+class TestLegacyEnsembleBundles(unittest.TestCase):
+    """
+    Ensembles pickled before ADR 0012 (by the code of e8f81c7), with the pipeline in a file of their own.
+    """
+
+    def test_legacy_ensembles_still_serve(self):
+        for kind in ('weighted', 'stacked'):
+            with self.subTest(kind=kind):
+                target_dir = Path(__file__).parent / 'fixtures' / 'legacy_ensembles' / kind
+                expected = json.loads((target_dir / 'expected.json').read_text())
+
+                response = TestClient(create_app(target_dir)).post('/predict', json=expected['rows'])
+
+                self.assertEqual(response.status_code, 200, response.text)
+                np.testing.assert_allclose(response.json(), expected['predictions'], rtol=1e-6)
+
+
 class TestApi(unittest.TestCase):
 
     @classmethod
@@ -236,6 +253,16 @@ class TestApi(unittest.TestCase):
             save_manifest()
 
         with self.assertRaisesRegex(FileNotFoundError, 'pipeline.pkl'):
+            create_app(target_dir)
+
+    def test_unlisted_pipeline_refused(self):
+        target_dir = self._copy_bundle()
+        manifest = json.loads((target_dir / 'manifest.json').read_text())
+        del manifest['artifacts']['pipeline.pkl']
+        (target_dir / 'manifest.json').write_text(json.dumps(manifest))
+
+        with mock.patch('pickle.load', wraps=__import__('pickle').load), \
+                self.assertRaisesRegex(ArtifactMismatchError, 'pipeline.pkl'):
             create_app(target_dir)
 
     def test_version_mismatch_warns(self):

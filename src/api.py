@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, conlist, create_model
 
 from src.pipelines.dt_pipeline import DTPipeline
 from src.preprocessors.data_preprocessor import DataPreprocessor
-from src.utils.manifest import verify_manifest
+from src.utils.manifest import ArtifactMismatchError, verify_manifest
 from src.utils.paths import get_target_dir
 
 _FIELD_TYPES: dict[str, type] = {'int': int, 'float': float, 'str': str, 'bool': bool, 'datetime': datetime}
@@ -89,6 +89,9 @@ def create_app(target_dir: Path | str | None = None) -> FastAPI:
     if not getattr(model, 'takes_raw_rows', False):
         if not (target_dir / 'pipeline.pkl').is_file():
             raise FileNotFoundError(f"The model in {target_dir} takes transformed rows, but pipeline.pkl is missing")
+        if manifest is not None and 'pipeline.pkl' not in manifest['artifacts']:
+            raise ArtifactMismatchError(f"pipeline.pkl in {target_dir} is not listed in its manifest, so it can't be "
+                                        f"verified: call save_manifest() after saving it")
         pipeline = _load_pickle(target_dir / 'pipeline.pkl')
     with open(target_dir / 'data-model.json', 'r') as file:
         config = json.load(file)
