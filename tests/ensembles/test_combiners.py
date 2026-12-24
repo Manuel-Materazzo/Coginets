@@ -3,11 +3,14 @@ import unittest
 import numpy as np
 from pandas import DataFrame, Series
 
-from src.ensembles.combiners import StackingCombiner, WeightedCombiner, cross_fitted_score
+from src.ensembles.combiners import HillClimbingCombiner, RankAverageCombiner, StackingCombiner, WeightedCombiner, \
+    cross_fitted_score
+from src.ensembles.ensemble import Ensemble
 from src.ensembles.stacked_ensemble import StackedEnsemble
 from src.ensembles.weighted_ensemble import WeightedEnsemble
 from src.enums.accuracy_metric import AccuracyMetric
 from src.enums.objective import Objective
+from src.utils.metrics import score
 from src.models.xgb_classifier import XGBClassifierWrapper
 from src.models.xgb_regressor import XGBRegressorWrapper
 from tests.ensembles.test_ensemble_behaviour import make_data, make_ensemble
@@ -77,3 +80,80 @@ class TestCombiners(unittest.TestCase):
                                                ensemble.objective, ensemble.classes)
 
                     self.assertAlmostEqual(score, ensemble.score)
+
+    def test_hill_climbing_weights(self):
+        predictions, y = member_predictions()
+        best_single = min(score(AccuracyMetric.MAE, y, predictions[column]) for column in predictions)
+
+        combiner = HillClimbingCombiner().fit(predictions, y, AccuracyMetric.MAE, Objective.REGRESSION, None)
+
+        self.assertTrue((combiner.weights_ >= 0).all())
+        self.assertAlmostEqual(combiner.weights_.sum(), 1.0)
+        self.assertEqual(list(combiner.weights_.index), list(predictions.columns))
+        self.assertEqual(combiner.weights_['bad'], 0)
+        self.assertGreater(combiner.weights_['good'], combiner.weights_['ok'])
+        self.assertLessEqual(score(AccuracyMetric.MAE, y, combiner.combine(predictions)), best_single)
+
+    def test_hill_climbing_maximizes(self):
+        predictions, y = member_predictions()
+        labels = (y > 0).astype(int)
+        probabilities = 1 / (1 + np.exp(-predictions))
+
+        combiner = HillClimbingCombiner().fit(probabilities, labels, AccuracyMetric.AUC, Objective.CLASSIFICATION,
+                                              np.array([0, 1]))
+
+        self.assertEqual(combiner.weights_['bad'], 0)
+        self.assertGreaterEqual(score(AccuracyMetric.AUC, labels, combiner.combine(probabilities)),
+                                score(AccuracyMetric.AUC, labels, probabilities['good']))
+
+    def test_rank_average_maps_to_oof_percentiles(self):
+        predictions = DataFrame({'a': [0.1, 0.2, 0.3, 0.4], 'b': [10.0, 20.0, 30.0, 40.0]})
+        labels = Series([0, 0, 1, 1])
+
+        combiner = RankAverageCombiner(weights=[3, 1]).fit(predictions, labels, AccuracyMetric.AUC,
+                                                           Objective.CLASSIFICATION, np.array([0, 1]))
+
+        combined = combiner.combine(DataFrame({'a': [0.25, 0.0], 'b': [45.0, 20.0]}))
+        np.testing.assert_allclose(combined, [(3 * 0.5 + 1 * 1.0) / 4, (3 * 0.0 + 1 * 0.5) / 4])
+
+    def test_rank_average_single_row_matches_batch(self):
+        X, y = make_data(classes=2)
+        ensemble, _ = make_ensemble(WeightedEnsemble, X, XGBClassifierWrapper, metric=AccuracyMetric.AUC)
+        ensemble = Ensemble(ensemble.members, RankAverageCombiner())
+
+        model = ensemble.train(X, y)
+
+        batch = model.predict(X)
+        for row in (0, 7, 50):
+            self.assertAlmostEqual(model.predict(X.iloc[[row]])[0], batch[row])
+        self.assertTrue(((batch >= 0) & (batch <= 1)).all())
+
+    def test_rank_average_rejects_label_metric(self):
+        predictions, y = member_predictions()
+        labels = (y > 0).astype(int)
+        for metric, objective, target in ((AccuracyMetric.Accuracy, Objective.CLASSIFICATION, labels),
+                                          (AccuracyMetric.MAE, Objective.REGRESSION, y)):
+            with self.subTest(metric=metric.value), self.assertRaises(ValueError):
+                RankAverageCombiner().fit(predictions, target, metric, objective, np.array([0, 1]))
+
+    def test_new_combiners_fresh_and_unfitted(self):
+        predictions, _ = member_predictions()
+        for combiner in (HillClimbingCombiner(max_iterations=7), RankAverageCombiner(weights=[1, 2, 3])):
+            with self.subTest(type(combiner).__name__):
+                with self.assertRaises(RuntimeError):
+                    combiner.combine(predictions)
+                fresh = combiner.fresh()
+                self.assertEqual(vars(fresh), vars(combiner))
+                self.assertFalse(fresh.is_fitted())
+
+    def test_ensemble_with_hill_climbing_trains_and_predicts(self):
+        X, y = make_data()
+        ensemble, _ = make_ensemble(WeightedEnsemble, X)
+        ensemble = Ensemble(ensemble.members, HillClimbingCombiner())
+
+        ensemble_score = ensemble.validate_models_and_show_leaderboard(X, y)
+        model = ensemble.train(X, y)
+
+        self.assertTrue(np.isfinite(ensemble_score))
+        self.assertAlmostEqual(ensemble.combiner.weights_.sum(), 1.0)
+        self.assertEqual(model.predict(X).shape, (len(X),))

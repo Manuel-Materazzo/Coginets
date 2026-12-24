@@ -24,6 +24,8 @@ flowchart TD
 |---|---|---|
 | Weighted | Weighted average, weights summing to 1, found by a seeded evolutionary search (1000 trials by default, starting from equal weights and from each member alone) | Same, on positive-class probabilities |
 | Stacked | Ridge regression on member predictions | Logistic regression on member probabilities |
+| Hill climbing | Ensemble selection: starts from the best single member and keeps adding the member (again, if already in) that improves the metric of the average most, until no addition helps (at most 100 additions by default). Weights are the share of picks, so members that never help get 0 | Same, on positive-class probabilities |
+| Rank average | Refused | AUC only. Each member's probability becomes its percentile among that member's out-of-fold probabilities, and the percentiles are averaged, with equal or given weights. The reference is fixed when fitted, so one row alone gets the same value as in a batch. The output orders rows; it is not a calibrated probability |
 
 For binary classification the combined probability becomes a label at 0.5, unless the metric is AUC, in which case probabilities are returned.
 
@@ -49,7 +51,7 @@ Runs saved by experiments (see [artifacts](artifacts-and-storage.md#runs)) can b
 
 Validation returns, and keeps, a cross-fitted score of the combination. For each fold, a new combiner is fitted on the out-of-fold predictions of the other folds and scores that fold's rows, with the ensemble metric. The fold scores are averaged, as members' scores are, so the two compare directly. It is logged next to the best single member and the mean of the members, to show whether combining helped.
 
-The combiner kept for predictions is the one fitted on all out-of-fold rows. The weight search therefore runs once per fold plus once.
+The combiner kept for predictions is the one fitted on all out-of-fold rows. A weight search or hill climb therefore runs once per fold plus once.
 
 ## Limitations
 
